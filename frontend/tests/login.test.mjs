@@ -31,7 +31,7 @@ for (const [width, height] of sizes) {
   test(`welcome and carousel at ${width}px`, async t => {
     const { page, button, shot } = await open(t, width, height);
     assert.equal(await page.locator('body').evaluate(el => el.scrollWidth), width, 'no sideways scroll');
-    await page.getByText('Sign in, or explore meals as a guest.').waitFor();
+    await page.getByText('Log in or sign up with your mobile number.').waitFor();
     await page.getByText(/By continuing, you agree to our Terms and Privacy Policy/).waitFor();
     await shot('welcome');
     await button('Show Chicken Biryani').click();
@@ -50,15 +50,14 @@ for (const [width, height] of sizes) {
 
   test(`mobile sign-up with OTP at ${width}px`, async t => {
     const { page, button, shot, inbox } = await open(t, width, height);
-    await button('Continue with mobile').click();
     const phone = page.getByLabel('Mobile number');
     await phone.fill('12345');
     await phone.blur();
     await page.getByText('Enter a valid 10-digit mobile number.').waitFor();
-    assert.ok(await button('Send code').isDisabled());
+    assert.ok(await button('Continue').isDisabled());
     await phone.fill('91234 56789');
     await shot('phone');
-    await button('Send code').click();
+    await button('Continue').click();
     await page.getByText('Sent to +91 91XXX XX789.').waitFor();
     await page.getByText(/Resend code in 0:(29|30)/).waitFor();
     const code = (await inbox()).match(/\b(\d{6})\b/)[1];
@@ -81,9 +80,8 @@ for (const [width, height] of sizes) {
 
   test(`OTP lock after 5 wrong codes at ${width}px`, async t => {
     const { page, button } = await open(t, width, height);
-    await button('Continue with mobile').click();
     await page.getByLabel('Mobile number').fill('9988776655');
-    await button('Send code').click();
+    await button('Continue').click();
     for (let i = 0; i < 5; i++) {
       await page.getByLabel('6-digit code').fill('999999'.slice(0, 5) + String(i)); // the real code is random; 1 in 200,000 chance of a hit
       await page.locator('.alert:not([hidden])').waitFor();
@@ -95,7 +93,7 @@ for (const [width, height] of sizes) {
 
   test(`email sign-in, forgot and reset at ${width}px`, async t => {
     const { page, button, shot, inbox } = await open(t, width, height);
-    await button('Continue with email').click();
+    await button('Use email instead').click();
     await page.getByLabel('Email address').fill('riya@example.com');
     await page.getByLabel('Password', { exact: true }).fill('wrong-password');
     await button('Show password').click();
@@ -121,7 +119,7 @@ for (const [width, height] of sizes) {
 
   test(`email create account and verify at ${width}px`, async t => {
     const { page, button, inbox } = await open(t, width, height);
-    await button('Continue with email').click();
+    await button('Use email instead').click();
     await page.getByRole('tab', { name: 'Create account' }).click();
     await page.getByLabel('Your name').fill('Kanishk Kumar');
     await page.getByLabel('Email address').fill('kanishk@example.com');

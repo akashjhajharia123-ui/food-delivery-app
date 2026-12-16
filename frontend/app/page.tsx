@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { ArrowLeft, CircleHelp, X } from 'lucide-react';
-import { CheckEmail, EmailStep, ForgotStep, OtpStep, PhoneStep, ProfileStep, ResetStep, Welcome, type Screen } from './auth';
+import { CheckEmail, EmailStep, ForgotStep, OtpStep, ProfileStep, ResetStep, Welcome, type Screen } from './auth';
 import { DemoInbox } from './inbox';
 import { api, type User } from './lib/api';
 import { MenuPreview } from './menu-preview';
@@ -25,7 +25,7 @@ function About() {
 
 // Where the Back button goes from each screen.
 const backTo: Partial<Record<Screen['name'], Screen>> = {
-  phone: { name: 'welcome' }, otp: { name: 'phone' }, email: { name: 'welcome' }, 'check-email': { name: 'email', tab: 'signin' },
+  otp: { name: 'welcome' }, email: { name: 'welcome' }, 'check-email': { name: 'email', tab: 'signin' },
   forgot: { name: 'email', tab: 'signin' }, reset: { name: 'email', tab: 'signin' }, guest: { name: 'welcome' },
 };
 
@@ -52,8 +52,7 @@ export default function Home() {
       </div>
       <div className="content" key={screen.name + ('tab' in screen ? screen.tab : '')}>
         {linkError && <p className="alert" role="alert">{linkError}</p>}
-        {screen.name === 'welcome' && <Welcome go={go} />}
-        {screen.name === 'phone' && <PhoneStep go={go} initial={lastPhone} />}
+        {screen.name === 'welcome' && <Welcome go={go} initial={lastPhone} />}
         {screen.name === 'otp' && <OtpStep go={go} phone={screen.phone} onSignedIn={u => signedIn(u)} />}
         {screen.name === 'profile' && <ProfileStep go={go} phone={screen.phone} onSignedIn={u => signedIn(u, 'Account created.')} />}
         {screen.name === 'email' && <EmailStep go={go} tab={screen.tab} onSignedIn={u => signedIn(u)} />}

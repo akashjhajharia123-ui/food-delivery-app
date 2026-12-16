@@ -31,6 +31,7 @@ export function Showcase({ selected, onSelect }: { selected: number; onSelect: (
         if (Math.abs(moved) > 40) go(selected + (moved < 0 ? 1 : -1));
       }
     }}>
+    <div className="frame">
     {meals.map((meal, i) => <Image key={meal.photo} src={meal.photo} alt="" fill unoptimized priority={i === 0}
       sizes="(max-width: 760px) 100vw, 50vw" className={'photo' + (i === selected ? ' on' : '')} />)}
     <div className="showcase-top"><Brand /></div>
@@ -43,6 +44,7 @@ export function Showcase({ selected, onSelect }: { selected: number; onSelect: (
         {meals.map((meal, i) => <button key={meal.name} type="button" aria-label={'Show ' + meal.name}
           aria-pressed={selected === i} onClick={() => go(i)} />)}
       </div>
+    </div>
     </div>
   </section>;
 }

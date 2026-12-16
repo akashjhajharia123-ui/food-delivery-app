@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Eye, EyeOff, Mail, Smartphone } from 'lucide-react';
+import { Eye, EyeOff, Mail } from 'lucide-react';
 import { api, rules, type ApiFail, type User } from './lib/api';
 
 export type Screen =
-  | { name: 'welcome' } | { name: 'phone' } | { name: 'otp'; phone: string }
+  | { name: 'welcome' } | { name: 'otp'; phone: string }
   | { name: 'profile'; phone: string } | { name: 'email'; tab: 'signin' | 'create' }
   | { name: 'check-email'; email: string } | { name: 'forgot' } | { name: 'reset'; token: string }
   | { name: 'guest' } | { name: 'home'; user: User; note?: string };
@@ -76,24 +76,9 @@ function useSeconds(until: number) {
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
-// ---------- 1. Welcome ----------
+// ---------- 1. Welcome: mobile number on the first screen ----------
 
-export function Welcome({ go }: { go: Go }) {
-  return <>
-    <Heading title="Hungry? Let’s get you in." text="Sign in, or explore meals as a guest." />
-    <div className="stack">
-      <button className="action primary" onClick={() => go({ name: 'phone' })}><Smartphone size={20} /> Continue with mobile</button>
-      <button className="action secondary" onClick={() => go({ name: 'email', tab: 'signin' })}><Mail size={20} /> Continue with email</button>
-      <button className="action text" onClick={() => go({ name: 'guest' })}>Explore as guest</button>
-    </div>
-    <p className="legal">By continuing, you agree to our <a href="#terms">Terms</a> and <a href="#privacy">Privacy Policy</a>.</p>
-  </>;
-}
-
-// ---------- 2. Mobile number ----------
-
-export function PhoneStep({ go, initial }: { go: Go; initial?: string }) {
-  useFocusHeading();
+export function Welcome({ go, initial }: { go: Go; initial?: string }) {
   const [digits, setDigits] = useState(initial ?? '');
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -113,7 +98,7 @@ export function PhoneStep({ go, initial }: { go: Go; initial?: string }) {
   }
 
   return <form onSubmit={submit} noValidate>
-    <Heading title="Your mobile number" text="We’ll text you a 6-digit code to sign in or create your account." />
+    <Heading title="Hot food, at your door" text="Log in or sign up with your mobile number." />
     <div className="field-group">
       <label htmlFor="phone">Mobile number</label>
       <div className={'input-wrap phone' + (showInvalid ? ' invalid' : '')}>
@@ -127,8 +112,12 @@ export function PhoneStep({ go, initial }: { go: Go; initial?: string }) {
         {showInvalid ? 'Enter a valid 10-digit mobile number.' : 'Indian numbers only, for now.'}</p>
     </div>
     <Alert error={error} />
-    <Submit busy={busy} disabled={!valid}>Send code</Submit>
-    <p className="demo-note">Demo: no real SMS is sent. Open the demo inbox to read the code.</p>
+    <Submit busy={busy} disabled={!valid}>Continue</Submit>
+    <div className="other-ways">
+      <button type="button" className="link" onClick={() => go({ name: 'email', tab: 'signin' })}>Use email instead</button>
+      <button type="button" className="link" onClick={() => go({ name: 'guest' })}>Explore as guest</button>
+    </div>
+    <p className="legal">By continuing, you agree to our <a href="#terms">Terms</a> and <a href="#privacy">Privacy Policy</a>.</p>
   </form>;
 }
 
@@ -175,7 +164,7 @@ export function OtpStep({ go, phone, onSignedIn }: { go: Go; phone: string; onSi
 
   return <form onSubmit={e => { e.preventDefault(); verify(code); }} noValidate>
     <Heading title="Enter the code" text={<>Sent to {rules.maskPhone(phone)}.{' '}
-      <button type="button" className="link" onClick={() => go({ name: 'phone' })}>Change number</button></>} />
+      <button type="button" className="link" onClick={() => go({ name: 'welcome' })}>Change number</button></>} />
     <label htmlFor="otp" className="sr-only">6-digit code</label>
     <div className={'otp' + (error && !locked ? ' invalid' : '')} onClick={() => input.current?.focus()}>
       <input id="otp" ref={input} className="otp-input" inputMode="numeric" autoComplete="one-time-code"
@@ -234,7 +223,7 @@ export function ProfileStep({ go, phone, onSignedIn }: { go: Go; phone: string; 
     <Consent terms={terms} setTerms={v => { setTerms(v); setError(null); }} offers={offers} setOffers={setOffers} />
     <Alert error={error} />
     {expired
-      ? <button type="button" className="action primary" onClick={() => go({ name: 'phone' })}>Verify number again</button>
+      ? <button type="button" className="action primary" onClick={() => go({ name: 'welcome' })}>Verify number again</button>
       : <Submit busy={busy}>Create account</Submit>}
   </form>;
 }
