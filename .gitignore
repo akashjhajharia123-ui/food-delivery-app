@@ -22,3 +22,5 @@ __pycache__/
 .pytest_cache/
 .next/
 node_modules/
+next-env.d.ts
+*.tsbuildinfo
