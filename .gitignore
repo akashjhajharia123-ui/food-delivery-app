@@ -1,0 +1,24 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.log
+.DS_Store
+
+# Local responses, uploads and generated exports
+.review-responses/
+output/
+uploads/
+mongo_data/
+mongo_key/
+
+# Development tools and dependencies
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.next/
+node_modules/
