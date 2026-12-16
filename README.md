@@ -1,12 +1,12 @@
-# Food delivery MVP
+# Bitezy · Food delivery MVP
 
 We’re building one food ordering app for customers, delivery partners and an admin. Customers search for meals and can combine items from different restaurant labels in one order. The admin manages the catalogue and prepares the whole order at a single pickup location.
 
 ## Customer welcome screen
 
-![MealLane welcome screen with mobile, email and guest entry points](docs/welcome.png)
+![Bitezy welcome screen with mobile, email and guest entry points](docs/welcome.png)
 
-This [Next.js frontend](frontend/) uses **MealLane** as a working name. Run these commands from the project root with Node.js and npm installed.
+To run the [Next.js frontend](frontend/), install Node.js and npm, then run these commands from the project root.
 
 ```sh
 cd frontend

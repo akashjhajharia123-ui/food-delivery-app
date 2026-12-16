@@ -43,7 +43,7 @@ function About() {
     </button>
     <dialog ref={dialog} aria-labelledby="about-heading">
       <button className="close" aria-label="Close" onClick={() => dialog.current?.close()}><X size={21} /></button>
-      <h2 id="about-heading">Try MealLane</h2>
+      <h2 id="about-heading">Try Bitezy</h2>
       <p>Choose mobile or email to see the sign-in screens with a sample account. You can also browse as a guest.</p>
       <p>This preview runs in your browser. It sends no messages, stores no credentials and places no orders. Refresh to start over.</p>
     </dialog>

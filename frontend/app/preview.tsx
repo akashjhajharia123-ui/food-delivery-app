@@ -36,7 +36,7 @@ export function LoginPreview({ method, onExplore }: { method: 'mobile' | 'email'
     <button className="guest" aria-expanded={open} onClick={() => setOpen(!open)}>
       {open ? 'Hide demo inbox' : 'Open demo inbox'}
     </button>
-    {open && <p className="receipt" role="status">Your MealLane demo code is <strong>{code}</strong></p>}
+    {open && <p className="receipt" role="status">Your Bitezy demo code is <strong>{code}</strong></p>}
   </div>;
 
   return <div className="flow">

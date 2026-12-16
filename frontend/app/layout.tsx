@@ -6,7 +6,7 @@ import '@fontsource-variable/bricolage-grotesque';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'MealLane · Food delivery',
+  title: 'Bitezy · Food delivery',
   description: 'Choose a meal, browse the sample menu and try the customer experience.',
 };
 
