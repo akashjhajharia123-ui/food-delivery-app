@@ -4,6 +4,8 @@ We’re building one food ordering app for customers, delivery partners and an a
 
 **New developer?** Start with the [handover](docs/HANDOVER.md) for the decision log, tested commands, known failures and next steps.
 
+See the [progress and roadmap](docs/ROADMAP.md) for completed work, the next 22 steps and a walkthrough for all three roles.
+
 ## Customer welcome screen
 
 ![Bitezy welcome screen with mobile, email and guest entry points](docs/welcome.png)
