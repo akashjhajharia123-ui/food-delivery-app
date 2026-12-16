@@ -52,13 +52,38 @@ Open the [MongoDB explorer](http://127.0.0.1:8082/) or [customer API catalogue](
 
 ## Development status
 
-Checked on 16 December 2026. The budget is ₹0. Use simulated messages and payments.
+Updated 16 December 2026 (branch `claude/step1-foundation`). The budget is ₹0. Use simulated messages and payments.
 
-- **Working locally.** The welcome screen and three-meal browser demo passed four Chrome tests. Build and TypeScript checks passed. The explorer and customer API catalogue loaded on port 8082.
-- **Database.** The local MongoDB service was healthy with 16 collections. The proposed `otp_codes` and `rate_limits` collections are still missing. Review the [database setup warning](docs/HANDOVER.md#e-known-problems) before running any setup script.
-- **Backend blocked.** Another local service owns port 8000. Even with that port bypassed, Uvicorn cannot import the missing `backend/app/main.py`. See the [startup commands and failures](docs/HANDOVER.md#d-how-to-run-locally).
-- **Draft, not run.** Server authentication, linked accounts, live carts, checkout, payments, delivery, support and admin or partner workflows. Old deal and coupon code remains. No real orders have been verified.
-- **Next.** Repair and test the backend foundation before changing the database, implementing mobile verification and connecting the screens. Use the [handover](docs/HANDOVER.md) and [OTP plan](docs/request-otp.md) when the earlier API catalogue differs.
+- **Backend starts.** `backend/app/main.py` exists. Every route lives under `/api/v1`. Replies use one shape: `{"success": true, "message", "data"}` or `{"success": false, "error_code", "message", "retry_after"?}`. Interactive API docs open at `/docs`.
+- **Guests can browse.** `/api/v1/customer/home`, `/customer/meals` and `/customer/search` work without signing in. Search shows sold-out meals at the bottom and no longer saves history on every read.
+- **Old features removed.** Deal and coupon code is gone. `otp_codes` is no longer marked for retirement, so setup keeps it.
+- **Sample data.** `python -m app.db.seed` loads a pickup address, fees, 6 categories, 5 cuisines and 10 meals (one combo, one sold out). Safe to run many times.
+- **Tests.** 12 backend tests pass against a separate `food_delivery_test` database.
+- **Still pending.** Mobile-only accounts and the OTP collections (Step 2), the OTP request and verify APIs (Steps 3–4), and connecting the screens (Step 5). Other backend routes are drafts, not run end to end.
+
+## Run the backend
+
+The API listens on `127.0.0.1:8001` on your Mac (`API_PORT` in `.env`), because port 8000 is often used by other projects.
+
+```sh
+cp .env.example .env              # then replace every placeholder value
+docker compose up -d mongo api    # MongoDB + FastAPI
+docker compose exec api python -m app.db.indexes   # collections, rules and indexes
+docker compose exec api python -m app.db.seed      # sample data and admin
+```
+
+Open <http://127.0.0.1:8001/api/v1/health> or the API docs at <http://127.0.0.1:8001/docs>.
+
+## Run the backend tests
+
+Tests need a MongoDB replica set. They use the `food_delivery_test` database and delete it before each test.
+
+```sh
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+TEST_MONGO_URL="mongodb://<user>:<password>@localhost:27017/?directConnection=true&replicaSet=rs0&authSource=admin" pytest
+```
 
 ## Working together
 

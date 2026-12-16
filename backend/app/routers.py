@@ -17,17 +17,20 @@ from pymongo import ReturnDocument
 
 from app.core.config import settings
 from app.core.deps import current_user, public_user, require_role
+from app.core.responses import EnvelopeRoute
 from app.core.secure_fields import protect_text, reveal_text
 from app.core.security import create_token, hash_password, verify_password
 from app.core.serialization import document
 from app.db import mongo
 from app.db.mongo import get_db
-from app.schemas import CartItemInput, DealInput, DecisionInput, DeliveryInput, LoginRequest, OrderInput, RegisterRequest, StatusInput
+from app.schemas import CartItemInput, DecisionInput, DeliveryInput, LoginRequest, OrderInput, RegisterRequest, StatusInput
 
-router = APIRouter()
-customer = APIRouter(prefix="/customer", dependencies=[Depends(require_role("customer"))])
-partner = APIRouter(prefix="/partner", dependencies=[Depends(require_role("partner"))])
-admin = APIRouter(prefix="/admin", dependencies=[Depends(require_role("admin"))])
+router = APIRouter(route_class=EnvelopeRoute)
+# Browsing is public so guests can look at meals without an account.
+browse = APIRouter(prefix="/customer", route_class=EnvelopeRoute)
+customer = APIRouter(prefix="/customer", dependencies=[Depends(require_role("customer"))], route_class=EnvelopeRoute)
+partner = APIRouter(prefix="/partner", dependencies=[Depends(require_role("partner"))], route_class=EnvelopeRoute)
+admin = APIRouter(prefix="/admin", dependencies=[Depends(require_role("admin"))], route_class=EnvelopeRoute)
 
 
 def oid(value: str) -> ObjectId:
@@ -111,7 +114,8 @@ async def login(payload: LoginRequest, request: Request, response: Response):
         raise HTTPException(403, "This account is pending approval or blocked")
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"failed_logins": 0, "locked_until": None, "updated_at": now}})
     response.set_cookie("access_token", create_token(user), httponly=True, secure=settings.cookie_secure, samesite="lax", max_age=settings.jwt_expire_minutes * 60, path="/")
-    await record_audit(user, "auth.login", "user", user["_id"], after={"role": user["role"]}) if user["role"] == "admin" else asyncio.sleep(0)
+    if user["role"] == "admin":
+        await record_audit(user, "auth.login", "user", user["_id"], after={"role": user["role"]})
 
     guest_id = request.cookies.get("guest_id")
     if guest_id and user["role"] == "customer":
@@ -187,19 +191,15 @@ async def health():
     return {"ok": True, "database": settings.db_name}
 
 
-@customer.get("/home")
-async def customer_home(lat: float | None = None, lng: float | None = None):
+@browse.get("/home")
+async def customer_home():
     db = get_db()
     categories = await db.categories.find({"hidden": {"$ne": True}}).sort("order", 1).to_list(100)
     items = await db.menu_items.find({"in_stock": True, "deleted": {"$ne": True}}).limit(100).to_list(100)
-    deals_q = {"status": "live", "ends_at": {"$gt": utcnow()}, "portions_left": {"$gt": 0}}
-    if lat is not None and lng is not None:
-        deals_q["location"] = {"$near": {"$geometry": {"type": "Point", "coordinates": [lng, lat]}, "$maxDistance": 30000}}
-    deals = await db.deals.find(deals_q).limit(20).to_list(20)
-    return {"categories": document(categories), "items": document(items), "deals": document(deals)}
+    return {"categories": document(categories), "items": document(items)}
 
 
-@customer.get("/meals")
+@browse.get("/meals")
 async def list_meals(category: str | None = None):
     query = {"in_stock": True, "deleted": {"$ne": True}}
     if category:
@@ -207,14 +207,16 @@ async def list_meals(category: str | None = None):
     return document(await get_db().menu_items.find(query).sort("name", 1).to_list(None))
 
 
-@customer.get("/search")
-async def search(q: str = Query(min_length=1, max_length=100), user: dict = Depends(current_user)):
+@browse.get("/search")
+async def search(q: str = Query(min_length=2, max_length=100)):
+    # Reading results never saves history; saving recent searches gets its own endpoint later.
     text = q.strip()
     db = get_db()
     category_ids = await db.categories.distinct("_id", {"name": {"$regex": "^" + re.escape(text) + "$", "$options": "i"}})
-    query = {"$or": [{"name": {"$regex": re.escape(text), "$options": "i"}}, {"category_ids": {"$in": category_ids}}], "in_stock": True, "deleted": {"$ne": True}}
-    items = await db.menu_items.find(query).sort("name", 1).to_list(None)
-    await get_db().users.update_one({"_id": user["_id"]}, {"$push": {"recent_searches": {"$each": [{"q": text, "at": utcnow()}], "$position": 0, "$slice": 10}}})
+    query = {"$or": [{"name": {"$regex": re.escape(text), "$options": "i"}}, {"category_ids": {"$in": category_ids}}], "deleted": {"$ne": True}}
+    items = await db.menu_items.find(query).sort("name", 1).to_list(200)
+    # Available meals first; sold-out meals stay visible at the bottom.
+    items.sort(key=lambda item: not item.get("in_stock", False))
     return {"items": document(items)}
 
 
@@ -333,16 +335,7 @@ async def calculate_bill(user: dict, payload: OrderInput):
     fees = cfg.get("fees", {})
     packaging = 0; delivery = int(fees.get("min_delivery_paise", 2000)); platform_fee = int(fees.get("platform_paise", 500))
     gst = round((subtotal + packaging) * float(cfg.get("gst_pct", 5)) / 100)
-    discount = 0
-    coupon_code = payload.coupon_code or cart.get("coupon_code")
-    if coupon_code:
-        coupon = await db.coupons.find_one({"code": coupon_code.upper(), "active": True, "expires_at": {"$gt": utcnow()}})
-        if not coupon: raise HTTPException(400, "Coupon is invalid or expired")
-        if subtotal < coupon.get("min_order_paise", 0): raise HTTPException(400, "Order does not meet the coupon minimum")
-        discount = int(coupon.get("value", 0)) if coupon["type"] == "flat" else subtotal * int(coupon.get("value", 0)) // 100
-        discount = min(discount, coupon.get("max_discount_paise", discount))
-        discount = min(discount, subtotal)
-    total = subtotal + packaging + delivery + platform_fee + gst - discount
+    total = subtotal + packaging + delivery + platform_fee + gst
     if payload.payment_method == "wallet" and payload.wallet_used_paise == 0:
         wallet_used = total + payload.tip_paise
     else: wallet_used = payload.wallet_used_paise
@@ -350,10 +343,9 @@ async def calculate_bill(user: dict, payload: OrderInput):
     if payload.payment_method == "cod" and wallet_used > 0 and wallet_used >= total + payload.tip_paise:
         raise HTTPException(422, "Use wallet payment for a fully wallet-paid order")
     bill = {"items_paise": subtotal, "packaging_paise": packaging, "delivery_fee_paise": delivery,
-            "platform_fee_paise": platform_fee, "gst_paise": gst, "discount_paise": discount, "total_paise": total}
+            "platform_fee_paise": platform_fee, "gst_paise": gst, "total_paise": total}
     return {"items": items, "bill": bill, "tip_paise": payload.tip_paise, "wallet_used_paise": wallet_used,
-            "to_collect_paise": max(0, total + payload.tip_paise - wallet_used), "payment_method": payload.payment_method,
-            "coupon_code": coupon_code}
+            "to_collect_paise": max(0, total + payload.tip_paise - wallet_used), "payment_method": payload.payment_method}
 
 
 @router.post("/customer/orders", status_code=201)
@@ -371,7 +363,7 @@ async def place_order(payload: OrderInput, user: dict = Depends(require_role("cu
     if not config or not config.get("default_pickup_address"):
         raise HTTPException(409, "Configure the pickup address before placing an order")
     order = new_doc(_id=ObjectId(), pickup_address=config["default_pickup_address"], order_no=order_no, customer_id=user["_id"], partner_id=None,
-        items=billdata["items"], bill=billdata["bill"], coupon_code=billdata["coupon_code"], tip_paise=payload.tip_paise,
+        items=billdata["items"], bill=billdata["bill"], tip_paise=payload.tip_paise,
         payment={"method": payload.payment_method, "wallet_used_paise": billdata["wallet_used_paise"], "to_collect_paise": billdata["to_collect_paise"], "status": "pending"},
         address={k: address.get(k) for k in ["label", "line", "landmark", "location"] if k in address},
         instructions=payload.instructions or "", no_cutlery=payload.no_cutlery, status="placed",
@@ -393,10 +385,6 @@ async def place_order(payload: OrderInput, user: dict = Depends(require_role("cu
             order_id = res.inserted_id
             if billdata["wallet_used_paise"]:
                 await db.wallet_transactions.update_one({"idempotency_key": f"order:{order_no}"}, {"$set": {"order_id": order_id}}, session=session)
-            if billdata["coupon_code"]:
-                coupon = await db.coupons.find_one({"code": billdata["coupon_code"].upper()}, session=session)
-                if coupon:
-                    await db.coupon_uses.insert_one(new_doc(coupon_id=coupon["_id"], user_id=user["_id"], order_id=order_id), session=session)
             await db.carts.delete_one({"_id": current_cart["_id"]}, session=session)
             await db.notifications.insert_one(new_doc(user_id=user["_id"], type="order_status", title="Order placed", body=f"Order {order_no} was placed.", link=f"/orders/{order_id}", read=False), session=session)
     order["_id"] = order_id
@@ -614,24 +602,8 @@ async def create_catalog(collection: str, payload: dict = Body(...), user: dict 
         return await create_menu_item({**payload, "item_type":"combo", "item_ids":members,
             "restaurant_name":payload.get("restaurant_name") or dishes[0]["restaurant_name"], "food_type":food_type,
             "price_paise":payload.get("combo_price_paise",0), "in_stock":payload.get("active",True)}, user)
-    if collection not in { "cuisines", "categories", "coupons"}: raise HTTPException(404, "Unsupported catalogue")
+    if collection not in {"cuisines", "categories"}: raise HTTPException(404, "Unsupported catalogue")
     return await admin_upsert(collection, payload, user)
-
-
-@admin.post("/deals", status_code=201)
-async def create_deal(payload: DealInput, user: dict = Depends(require_role("admin"))):
-    db = get_db()
-    mid = oid(payload.menu_item_id)
-    dish = await db.menu_items.find_one({"_id": mid, "in_stock": True, "deleted": {"$ne": True}})
-    if not dish: raise HTTPException(422, "Choose an available meal")
-    starts, ends = datetime.fromisoformat(payload.starts_at), datetime.fromisoformat(payload.ends_at)
-    if starts.tzinfo is None or ends.tzinfo is None or ends <= starts: raise HTTPException(422, "Deal dates must include a timezone and end after they start")
-    if payload.deal_price_paise >= dish["price_paise"]: raise HTTPException(422, "Deal price must be lower than menu price")
-    doc = new_doc( menu_item_id=mid, original_price_paise=dish["price_paise"], deal_price_paise=payload.deal_price_paise,
-                  portions_total=payload.portions_total, portions_left=payload.portions_total, starts_at=starts, ends_at=ends,
-                  **({"location": dish["location"]} if dish.get("location") else {}), status="live" if starts <= utcnow() < ends else "scheduled")
-    res = await db.deals.insert_one(doc); await record_audit(user, "deals.create", "deals", res.inserted_id)
-    doc["_id"] = res.inserted_id; return document(doc)
 
 
 @admin.get("/orders")
@@ -840,7 +812,7 @@ async def read_settings():
 
 @admin.patch("/settings")
 async def update_settings(payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
-    allowed = {"restaurant_timeout_min", "partner_cash_limit_paise", "otp_radius_m", "complaint_window_hrs", "fees", "gst_pct"}
+    allowed = {"default_pickup_address", "fees", "partner_rates", "partner_cash_limit_paise", "order_timeout_min", "otp_radius_m", "complaint_window_hrs", "gst_pct"}
     values = {k: v for k, v in payload.items() if k in allowed}
     if not values: raise HTTPException(422, "No supported settings supplied")
     before = await get_db().settings.find_one({"_id": "platform"})
@@ -884,6 +856,7 @@ async def confirm_partner_deposit(entry_id: str, user: dict = Depends(require_ro
     return await confirm_deposit(entry_id, user)
 
 
+router.include_router(browse)
 router.include_router(customer)
 router.include_router(partner)
 router.include_router(admin)

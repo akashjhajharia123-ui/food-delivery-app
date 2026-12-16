@@ -1,0 +1,31 @@
+"""Bitezy API entry point: `uvicorn app.main:app`."""
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.core.config import settings
+from app.core.responses import install_error_handlers
+from app.db import mongo
+from app.routers import router
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await mongo.connect()
+    yield
+    await mongo.close()
+
+
+app = FastAPI(title="Bitezy API", version="0.1.0", lifespan=lifespan)
+
+# Only our own frontend may call the API from a browser, with cookies.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "Idempotency-Key"],
+)
+install_error_handlers(app)
+app.include_router(router, prefix="/api/v1")

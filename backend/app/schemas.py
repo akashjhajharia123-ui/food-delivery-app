@@ -28,7 +28,6 @@ class OrderInput(BaseModel):
     payment_method: str = Field(pattern="^(cod|wallet)$")
     wallet_used_paise: int = Field(default=0, ge=0)
     tip_paise: int = Field(default=0, ge=0, le=100000)
-    coupon_code: str | None = None
     instructions: str | None = Field(default=None, max_length=300)
     no_cutlery: bool = False
 
@@ -43,14 +42,6 @@ class DeliveryInput(BaseModel):
     latitude: float
     longitude: float
     photo_base64: str | None = None
-
-
-class DealInput(BaseModel):
-    menu_item_id: str
-    deal_price_paise: int = Field(ge=0)
-    portions_total: int = Field(ge=1, le=10000)
-    starts_at: str
-    ends_at: str
 
 
 class DecisionInput(BaseModel):
