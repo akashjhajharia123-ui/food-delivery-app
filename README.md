@@ -2,6 +2,8 @@
 
 We’re building one food ordering app for customers, delivery partners and an admin. Customers search for meals and can combine items from different restaurant labels in one order. The admin manages the catalogue and prepares the whole order at a single pickup location.
 
+**New developer?** Start with the [handover](docs/HANDOVER.md) for the decision log, tested commands, known failures and next steps.
+
 ## Customer welcome screen
 
 ![Bitezy welcome screen with mobile, email and guest entry points](docs/welcome.png)
@@ -11,7 +13,8 @@ To run the [Next.js frontend](frontend/), install Node.js and npm, then run thes
 ```sh
 cd frontend
 npm ci
-npm run dev
+npm run build
+npm run start
 ```
 
 Open [the welcome screen](http://127.0.0.1:3000/). The prototype runs independently of MongoDB and FastAPI.
@@ -49,15 +52,17 @@ Open the [MongoDB explorer](http://127.0.0.1:8082/) or [customer API catalogue](
 
 ## Development status
 
-- We have planned the customer login flow and the first OTP request API. The newer decisions in `docs/` supersede the earlier examples in the catalogue where they differ.
-- The customer welcome screen and a sample menu are ready to review. The next development step is connecting the mobile form to a working OTP request endpoint.
-- The explorer currently shows 16 collections. Two more, `otp_codes` and `rate_limits`, are planned.
-- The backend is incomplete. Its Dockerfile references `app.main:app`, and the application entry point is missing. The routes still need integration and end-to-end testing. Some drafts include earlier ideas such as coupons and closing deals that we removed from the MVP.
-- The demo will simulate SMS, email and payments locally. The project does not send real money or messages.
+Checked on 16 December 2026. The budget is ₹0. Use simulated messages and payments.
+
+- **Working locally.** The welcome screen and three-meal browser demo passed four Chrome tests. Build and TypeScript checks passed. The explorer and customer API catalogue loaded on port 8082.
+- **Database.** The local MongoDB service was healthy with 16 collections. The proposed `otp_codes` and `rate_limits` collections are still missing. Review the [database setup warning](docs/HANDOVER.md#e-known-problems) before running any setup script.
+- **Backend blocked.** Another local service owns port 8000. Even with that port bypassed, Uvicorn cannot import the missing `backend/app/main.py`. See the [startup commands and failures](docs/HANDOVER.md#d-how-to-run-locally).
+- **Draft, not run.** Server authentication, linked accounts, live carts, checkout, payments, delivery, support and admin or partner workflows. Old deal and coupon code remains. No real orders have been verified.
+- **Next.** Repair and test the backend foundation before changing the database, implementing mobile verification and connecting the screens. Use the [handover](docs/HANDOVER.md) and [OTP plan](docs/request-otp.md) when the earlier API catalogue differs.
 
 ## Working together
 
-Use [commit history](https://github.com/akashjhajharia123-ui/food-delivery-app/commits/main/) to review progress. For each feature, create a branch, commit the change with its tests and open a pull request describing what you checked.
+Use [commit history](https://github.com/akashjhajharia123-ui/food-delivery-app/commits/main/) to review progress. The suggested process is a branch per feature, tests with each change and a pull request for review. Reviewers and merge rules are still open.
 
 Keep local configuration in `.env`. The [example](.env.example) contains placeholders. Each developer should use their own local values. The repository excludes local credentials, review answers, uploads and generated exports.
 
