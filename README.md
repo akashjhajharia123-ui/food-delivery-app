@@ -27,7 +27,11 @@ These flows demonstrate the screens. A browser-generated demo code cannot verify
 
 ### Check the frontend
 
-With the app running on port 3000, run `npm test` from `frontend/` in a second terminal with Google Chrome installed. The [Playwright tests](frontend/tests/welcome.test.mjs) exercise all three paths at four screen sizes. Use `npm run typecheck` to check TypeScript and `npm run build` for a production build.
+With the app running on port 3000, run `npm test` from `frontend/` in a second terminal with Google Chrome installed. The [Playwright tests](frontend/tests/login.test.mjs) run 5 login journeys (welcome, mobile OTP sign-up, OTP lock, email sign-in with forgot and reset, email sign-up with verification) at four screen sizes, 20 checks in all.
+
+### Login screens and the mock API
+
+All screens call the backend only through [`frontend/app/lib/api.ts`](frontend/app/lib/api.ts). Until the FastAPI auth endpoints exist, it answers from a stand-in in [`mock-server.ts`](frontend/app/lib/mock-server.ts) that follows the same rules (5-minute OTP, 30-second resend, 5 wrong codes lock for 15 minutes, 10-minute registration ticket, 15-minute single-use reset link) and the same reply shapes. Codes and links appear in the **Demo inbox** at the bottom of the panel. Demo account: `riya@example.com`, password `bitezy-demo-pass`. Set `NEXT_PUBLIC_USE_MOCK_API=false` to call the real API at `NEXT_PUBLIC_API_URL` (default `http://127.0.0.1:8001/api/v1`). Use `npm run typecheck` to check TypeScript and `npm run build` for a production build.
 
 ## Review the project
 
