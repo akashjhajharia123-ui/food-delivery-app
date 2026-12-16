@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customer follow-up decisions</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#15171b;color:#eee}
+main{max-width:850px;margin:2rem auto;padding:0 1rem 6rem}
+h1{font-size:1.8rem}p{color:#c2c6cf}
+fieldset{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:.45rem .75rem;border:0;border-bottom:1px solid #373b46;margin:0;padding:.8rem .1rem}
+legend{float:left;width:100%;padding:0}.choice{cursor:pointer;padding:.4rem;white-space:nowrap}
+#footer{position:sticky;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:1rem;background:#20232b;padding:1rem}
+button{background:#adc5ff;color:#101727;border:0;border-radius:.4rem;padding:.65rem 1rem;font:inherit;font-weight:650;cursor:pointer}
+@media(max-width:530px){fieldset{grid-template-columns:auto auto 1fr}legend{grid-column:1/-1}}
+</style>
+<main>
+<h1>Customer follow-up decisions</h1>
+<p>Select Yes or No for each question, then submit. Your progress is saved in this browser.</p>
+<form>
+<div id="questions"></div>
+<div id="footer"><button type="submit">Submit choices</button><span id="progress"></span><span id="status" role="status"></span></div>
+</form>
+</main>
+<script>
+const questions = `Should a prepaid leave-at-door order use the partner’s GPS check and private delivery photo in place of the handover OTP? If No, the customer must still be present to give the OTP.
+Should customers show a separate pickup code to the admin when collecting an order themselves?
+Should UPI checkout start in test mode, with no real money collected?
+Should recipient tracking messages and contact-change verification use the demo inbox for now?`.split('\n');
+const form = document.querySelector('form');
+const list = document.querySelector('#questions');
+const status = document.querySelector('#status');
+const storageKey = 'customer-follow-ups-v1';
+const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+for (const [index, question] of questions.entries()) {
+  const number = String(index + 1);
+  const row = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = number + '. ' + question;
+  row.append(legend);
+  for (const answer of ['Yes', 'No']) {
+    const label = document.createElement('label');
+    label.className = 'choice';
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = number;
+    input.value = answer;
+    input.required = true;
+    input.checked = saved[number] === answer;
+    label.append(input, answer);
+    row.append(label);
+  }
+  list.append(row);
+}
+function answers() { return Object.fromEntries(new FormData(form)); }
+function updateProgress() {
+  document.querySelector('#progress').textContent = Object.keys(answers()).length + ' / ' + questions.length + ' answered';
+}
+form.addEventListener('change', () => {
+  localStorage.setItem(storageKey, JSON.stringify(answers()));
+  status.textContent = '';
+  updateProgress();
+});
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  status.textContent = 'Saving…';
+  try {
+    const response = await fetch('/customer-follow-ups', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(answers())
+    });
+    if (!response.ok) throw new Error('Save failed');
+    status.textContent = 'All choices submitted.';
+  } catch {
+    status.textContent = 'Could not submit. Your choices are saved in this browser. Try again.';
+  }
+});
+updateProgress();
+</script>
+</html>

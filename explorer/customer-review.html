@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customer feature checklist</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#15171b;color:#eee}
+main{max-width:850px;margin:2rem auto;padding:0 1rem 6rem}
+h1{font-size:1.8rem}p{color:#c2c6cf}
+fieldset{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:.45rem .75rem;border:0;border-bottom:1px solid #373b46;margin:0;padding:.8rem .1rem}
+legend{float:left;width:100%;padding:0}.choice{cursor:pointer;padding:.4rem;white-space:nowrap}
+#footer{position:sticky;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:1rem;background:#20232b;padding:1rem}
+button{background:#adc5ff;color:#101727;border:0;border-radius:.4rem;padding:.65rem 1rem;font:inherit;font-weight:650;cursor:pointer}
+@media(max-width:530px){fieldset{grid-template-columns:auto auto 1fr}legend{grid-column:1/-1}}
+</style>
+<main>
+<h1>Customer feature checklist</h1>
+<p>Select Yes or No for each question, then submit. Your progress is saved in this browser.</p>
+<form>
+<div id="questions"></div>
+<div id="footer"><button type="submit">Submit choices</button><span id="progress"></span><span id="status" role="status"></span></div>
+</form>
+</main>
+<script>
+const questions = `Add profile editing with verified email and phone changes?
+Let signed-in customers change their password?
+Deliver password reset links by real email?
+Add a draggable delivery address map pin?
+Add a default address and home screen address switcher?
+Restore delivery-area restrictions and show a message outside the service area?
+Show estimated delivery time and fees while browsing?
+Search meals by restaurant display name in the shared catalog?
+Restore separate restaurant listings, menus, profiles and favourite restaurants?
+Add search sorting and quick filter chips?
+Add remembered Veg mode across the app?
+Add cuisine discovery pages with famous dishes?
+Show portion sizes on meals?
+Show bestseller badges based on orders?
+Let customers clear recent searches, and save guest searches on their device?
+Add typo-tolerant search and Hindi/English dish aliases?
+Add a Hindi interface option?
+Add English and Hindi voice search?
+Show clearly labelled promoted results?
+Add nutrition information and health filters?
+Add an AI meal suggestion assistant?
+Restore checkout coupons?
+Add a minimum-spend discount and show progress toward it?
+Suggest an existing combo when its meal is added to the cart?
+Add one-tap reordering?
+Let customers filter order history by date or restaurant name?
+Add personalized rankings and meal suggestions with privacy controls?
+Add delivery partner tipping?
+Add downloadable GST invoices?
+Add a no-cutlery option?
+Add a separate allergy note for the prep team?
+Add orders for someone else with saved recipients and tracking messages?
+Add gift messages and hide the price for the recipient?
+Add a prepaid leave-at-door option?
+Allow cancellation before pickup if preparation runs 15 minutes past the estimate?
+Add customer pickup with a ready alert and hold time?
+Add online UPI checkout?
+If UPI is added, let customers switch COD orders to UPI before delivery?
+Add scheduled orders?
+Show the partner's name and phone during active delivery?
+Let customers rate the partner separately from the food?
+Show live partner location on a map?
+Show live order status on the lock screen?
+Show customers their order's drop-off photo?
+Add Host mode to hide prices while someone browses on the customer's phone?
+Add live-order help and show complaint and refund status in order history?
+Add partner conduct reports and financial dispute tickets for orders up to 30 days old?
+Add a support inbox with ticket history and reopening?
+Add a help chatbot with access to the customer's orders and human handoff?
+Add in-app order chat with the prep team and delivery partner?
+Restore closing-time deals with limited portions and a countdown?
+If deals return, add deal watches and opt-in nearby or price-drop alerts?
+Allow split payment between wallet and cash or UPI?
+Add wallet top-ups through UPI?
+Add wallet cashback?
+Add referral rewards?
+Add gift cards redeemable in the wallet?
+Add paid memberships with delivery benefits, savings, and renewal controls?
+Add an opt-in for marketing messages?
+Restore customer account data downloads?
+Add light, dark, and system theme choices?
+Add group carts with a guest link and a host lock?
+If group carts and online payments are added, let guests pay their own share?
+Ask customers which cart to keep if both guest and account carts have items?
+Show unavailable meals in the catalog with a Sold out label?
+Add replacement as a complaint resolution?
+Suggest available alternatives when an order is auto-cancelled?`.split('\n');
+const form = document.querySelector('form');
+const list = document.querySelector('#questions');
+const status = document.querySelector('#status');
+const storageKey = 'customer-feature-checklist-v1';
+const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+for (const [index, question] of questions.entries()) {
+  const number = String(index + 1);
+  const row = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = number + '. ' + question;
+  row.append(legend);
+  for (const answer of ['Yes', 'No']) {
+    const label = document.createElement('label');
+    label.className = 'choice';
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = number;
+    input.value = answer;
+    input.required = true;
+    input.checked = saved[number] === answer;
+    label.append(input, answer);
+    row.append(label);
+  }
+  list.append(row);
+}
+function answers() { return Object.fromEntries(new FormData(form)); }
+function updateProgress() {
+  document.querySelector('#progress').textContent = Object.keys(answers()).length + ' / ' + questions.length + ' answered';
+}
+form.addEventListener('change', () => {
+  localStorage.setItem(storageKey, JSON.stringify(answers()));
+  status.textContent = '';
+  updateProgress();
+});
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  status.textContent = 'Saving…';
+  try {
+    const response = await fetch('/customer-review', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(answers())
+    });
+    if (!response.ok) throw new Error('Save failed');
+    status.textContent = 'All choices submitted.';
+  } catch {
+    status.textContent = 'Could not submit. Your choices are saved in this browser. Try again.';
+  }
+});
+updateProgress();
+</script>
+</html>
