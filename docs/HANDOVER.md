@@ -206,6 +206,8 @@ Port 8001 is an example alternative for a future host run. It is not configured 
 
 ## E. Known problems
 
+> **Update (Step 1, branch `claude/step1-foundation`):** items 1 (startup file, sample data, tests), 2 (`otp_codes` retirement), 6 (guest access, `/api/v1`, response shape) and 7 (deals and coupons) are fixed. The admin can now update `default_pickup_address`. Search no longer writes history on reads. The remaining items are still open.
+
 These findings come from the startup checks and code review. Backend behaviour below is **draft, not run** unless specifically observed above.
 
 1. **Startup.** [Dockerfile](../backend/Dockerfile) expects `backend/app/main.py` and an application named `app`. That file is missing. The port collision is a separate problem. A sample-data loader and backend test suite are missing too. The setting for demo users alone will not create them.

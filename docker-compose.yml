@@ -56,8 +56,10 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SEED_DEMO_USERS: ${SEED_DEMO_USERS:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:3000,http://localhost:3000}
     ports:
-      - "127.0.0.1:8000:8000"
+      # 8001 on your Mac because 8000 is often taken by other projects.
+      - "127.0.0.1:${API_PORT:-8001}:8000"
     volumes:
       - ./backend:/app
 

@@ -4,6 +4,7 @@ import asyncio
 from pymongo import ASCENDING, DESCENDING, GEOSPHERE, TEXT
 from pymongo.errors import CollectionInvalid, OperationFailure
 
+from app.db import mongo
 from app.db.mongo import close, connect, get_db
 
 
@@ -11,7 +12,7 @@ from app.db.design import SHAPES
 
 COLLECTIONS = list(SHAPES)
 VALIDATORS = {name: {"$jsonSchema": shape} for name, shape in SHAPES.items()}
-RETIRED = ("restaurants", "deals", "coupons", "coupon_uses", "otp_codes", "zones", "password_resets", "combos", "reviews", "refund_requests", "alerts")
+RETIRED = ("restaurants", "deals", "coupons", "coupon_uses", "zones", "password_resets", "combos", "reviews", "refund_requests", "alerts")
 
 INDEXES = {
     "users": [([("email", ASCENDING)], {"unique": True}), ([ ("role", ASCENDING), ("status", ASCENDING)], {}), ([ ("partner.last_location", GEOSPHERE)], {"sparse": True})],
@@ -52,7 +53,8 @@ async def ensure_collection(database, name: str) -> None:
 
 
 async def setup() -> None:
-    await connect()
+    if mongo.db is None:
+        await connect()
     database = get_db()
     existing = set(await database.list_collection_names())
     retired = existing.intersection(RETIRED)
