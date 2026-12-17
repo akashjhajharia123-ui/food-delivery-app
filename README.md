@@ -64,6 +64,16 @@ Checked on 16 December 2026. The budget is ₹0. Use simulated messages and paym
 
 ## Working together
 
+**Team ownership agreed on 17 December 2026.** Each owner handles screens, backend APIs, database interactions, tests and documentation for their area.
+
+| Owner | Area | Responsibilities |
+| --- | --- | --- |
+| Akash | Customer | Sign-in, discovery, cart, checkout, payments, tracking, reviews and support |
+| Rahul | Admin | Dashboard, catalogue, settings, preparation, partner approval, complaints, refunds and deposits |
+| Kanishk | Delivery partner | Registration, availability, claiming orders, pickup, handover, earnings and cash deposits |
+
+See the [team plan](docs/ROADMAP.md#5-team-workflow-and-unresolved-choices) for shared decisions and suggested starting tasks.
+
 Use [commit history](https://github.com/akashjhajharia123-ui/food-delivery-app/commits/main/) to review progress. The suggested process is a branch per feature, tests with each change and a pull request for review. Reviewers and merge rules are still open.
 
 Keep local configuration in `.env`. The [example](.env.example) contains placeholders. Each developer should use their own local values. The repository excludes local credentials, review answers, uploads and generated exports.

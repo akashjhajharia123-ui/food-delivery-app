@@ -114,8 +114,25 @@ All steps below are future work. Use the [handover commands](HANDOVER.md#d-how-t
 
 ## 5. Team workflow and unresolved choices
 
-Suggested split for three people, subject to the team’s approval: one owns server and data changes, one owns screens and API connections, one owns test cases, documentation and independent review. Rotate responsibilities for learning. No names have been assigned.
+**Final division · 17 December 2026.** Each person owns the screens, APIs, database interactions, tests and documentation for their role. See the [responsibility table](../README.md#working-together).
 
-Before each phase, settle only decisions that affect it. [Open questions](HANDOVER.md#f-open-questions) include login duration, a temporary registration proof, admin second-factor verification, password length, delivery distance, filter behaviour and review ownership. No new decision is implied by this roadmap.
+| Owner | Suggested first task | How to check it |
+| --- | --- | --- |
+| Akash · Customer | Compare the mobile sign-in screens with the OTP plan. List the real server calls still missing. | Trace one new customer from phone entry to name confirmation. Identify which steps still use simulated data. |
+| Rahul · Admin | Check how an admin changes stock and the default pickup address. | A sold-out meal cannot be ordered. A new pickup address applies only to future orders. |
+| Kanishk · Delivery partner | Review approval, online status and claiming ready orders. | Two approved partners try to claim the same order. Only one succeeds. |
+
+### Shared work
+
+- Use a single backend and one shared data design. Everyone can run their own local test database. The three roles use the same order record in `orders`.
+- Agree together before changing shared field names, permissions, login code, API formats, fees, refunds or order status rules. Check who else uses a field before editing it.
+- Rehearse one shared order. Akash places and tracks it, Rahul accepts and prepares it, and Kanishk claims and delivers it. Check that all three views show the same order number and status.
+- Keep the [handover](HANDOVER.md), [customer flow](customer-flow.md) and [OTP plan](request-otp.md) available to all three developers. Record changes in Git so separate AI chats can follow the same decisions.
+
+### Starting point for the next review
+
+As of 17 December, two branches contain work outside main. [Login screens](https://github.com/akashjhajharia123-ui/food-delivery-app/tree/claude/login-screens) passed 20 browser tests using simulated responses. [Backend foundation](https://github.com/akashjhajharia123-ui/food-delivery-app/tree/claude/step1-foundation) passed 12 tests with a disposable database. Review these changes before rebuilding any part of them. The two suites ran separately. Real mobile sign-in across both layers remains unverified.
+
+Reviewers and merge conditions remain open. The suggested process is one branch per task and review by a teammate before merging. A branch is a separate line of work. Merging brings approved changes into the shared version.
 
 For every completed step, record the tested command, result, remaining gap and GitHub commit. Review changes before combining them with main. Keep local configuration and personal data out of Git.

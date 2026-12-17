@@ -2,6 +2,8 @@
 
 **16 December 2026 · Initial code reviewed at `e09ae06` · Public repository**
 
+**17 December 2026 update.** Akash owns customer, Rahul owns admin and Kanishk owns delivery partner. Each handles their area from screens to tests. See the [team plan](ROADMAP.md#5-team-workflow-and-unresolved-choices) for branch updates since this audit.
+
 Start with the [welcome screen](../README.md#customer-welcome-screen). The browser demo runs on its own. The server cannot start yet. See [known problems](#e-known-problems) before changing any database. This handover changes documentation only.
 
 ## A. Project summary
@@ -227,7 +229,7 @@ All items here are **not decided**. Recommendations are not approvals.
 - Decide where to store retry results and how to count simultaneous requests only once. Decide exact error status numbers, how to secure the pre-login demo inbox and how to handle repeated failed message delivery.
 - Can shoppers select several values inside one filter? Different filter types can already be combined by design. Exact ranking weights, price scaling and ties remain open. The 60/25/15 split is proposed only.
 - Confirm delivery partner checklist additions. No saved second-round partner answers were found. Decide how to store export and chat records, and how the hold period and scheduled orders work.
-- Choose the permanent local API port, team ownership, reviewers and merge conditions. The README suggests a branch per feature and pull requests (requests to review changes). The original import went directly to main. GitHub reported no protection on main during this audit.
+- Choose the permanent local API port, reviewers and merge conditions. The README suggests a branch per feature and pull requests (requests to review changes). The original import went directly to main. GitHub reported no protection on main during this audit.
 
 ## G. Proposed development order
 
