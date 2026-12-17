@@ -21,11 +21,11 @@ npm run start
 
 Open [the welcome screen](http://127.0.0.1:3000/). The prototype runs independently of MongoDB and FastAPI.
 
-- **Mobile** opens a sample number. Select **Send demo code**, then **Open demo inbox**. Enter those six digits to see the menu.
-- **Email** uses a read-only sample account. The preview does not collect passwords.
-- **Guest** goes straight to the sample menu. Try searching for pizza, biryani or burger.
+- **Mobile** accepts a sample Indian phone number. Request a code and read it in the **Demo inbox**.
+- **Email** lets you try registration, verification, login and password recovery with test data.
+- **Guest** opens a sample menu with three meals.
 
-These flows demonstrate the screens. A browser-generated demo code cannot verify a real number. No accounts, authenticated sessions or orders are created. The API rules in the planning documents still need backend implementation.
+Sign-in uses a simulator in the browser. Use test data only. Real server-side mobile verification and MongoDB-backed registration still need implementation.
 
 ### Check the frontend
 
@@ -33,7 +33,7 @@ With the app running on port 3000, run `npm test` from `frontend/` in a second t
 
 ### Login screens and the mock API
 
-All screens call the backend only through [`frontend/app/lib/api.ts`](frontend/app/lib/api.ts). Until the FastAPI auth endpoints exist, it answers from a stand-in in [`mock-server.ts`](frontend/app/lib/mock-server.ts) that follows the same rules (5-minute OTP, 30-second resend, 5 wrong codes lock for 15 minutes, 10-minute registration ticket, 15-minute single-use reset link) and the same reply shapes. Codes and links appear in the **Demo inbox** at the bottom of the panel. Demo account: `riya@example.com`, password `bitezy-demo-pass`. Set `NEXT_PUBLIC_USE_MOCK_API=false` to call the real API at `NEXT_PUBLIC_API_URL` (default `http://127.0.0.1:8001/api/v1`). Use `npm run typecheck` to check TypeScript and `npm run build` for a production build.
+All screens call the backend only through [`frontend/app/lib/api.ts`](frontend/app/lib/api.ts). Until the FastAPI auth endpoints exist, it answers from a stand-in in [`mock-server.ts`](frontend/app/lib/mock-server.ts) that follows the same rules (5-minute OTP, 30-second resend, 5 wrong codes lock for 15 minutes, 10-minute registration ticket, 15-minute single-use reset link) and the same reply shapes. Codes and links appear in the **Demo inbox** at the bottom of the panel. Keep the simulator enabled for the full login walkthrough. The API client has a real-server setting, but several planned login routes do not exist yet. Use `npm run typecheck` to check TypeScript and `npm run build` for a production build.
 
 ## Review the project
 
@@ -58,7 +58,7 @@ Open the [MongoDB explorer](http://127.0.0.1:8082/) or [customer API catalogue](
 
 ## Development status
 
-Updated 16 December 2026 (branch `claude/step1-foundation`). The budget is ₹0. Use simulated messages and payments.
+The team foundation combines the backend startup work and redesigned login screens. The budget is ₹0. Use simulated messages and payments.
 
 - **Backend starts.** `backend/app/main.py` exists. Every route lives under `/api/v1`. Replies use one shape: `{"success": true, "message", "data"}` or `{"success": false, "error_code", "message", "retry_after"?}`. Interactive API docs open at `/docs`.
 - **Guests can browse.** `/api/v1/customer/home`, `/customer/meals` and `/customer/search` work without signing in. Search shows sold-out meals at the bottom and no longer saves history on every read.
