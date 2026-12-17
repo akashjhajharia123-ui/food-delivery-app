@@ -78,7 +78,8 @@ This summary covers the 67 [customer questions](../explorer/customer-review.html
 ### Interface and collaboration · 16 December 2026
 
 - **MealLane → Bitezy** in `e09ae06`. MealLane was a placeholder. The team chose the shorter, playful name. Brand availability has not been checked.
-- Chosen look is warm cream with tomato red and food photography. Dark orange and green illustration directions were alternatives. The implementation uses cream `#fffbf3`, red `#d93618`, Bricolage Grotesque for the wordmark and headings and Inter for controls and body text. Fonts are bundled. See [styles](../frontend/app/globals.css).
+- **Update (login screens branch):** redesigned to curry-leaf green `#1e5b46` on `#eef1ec` with one turmeric accent `#f0b23a`, Anek Latin (wide) for headings and Inter for text. The old look below is kept for history.
+- Earlier look was warm cream with tomato red and food photography. Dark orange and green illustration directions were alternatives. The implementation uses cream `#fffbf3`, red `#d93618`, Bricolage Grotesque for the wordmark and headings and Inter for controls and body text. Fonts are bundled. See [styles](../frontend/app/globals.css).
 - On desktop, the layout places the meal photos on the left and a pizza illustration with entry buttons on the right. At 760 pixels or narrower the photo moves above the controls. Mobile is primary, email secondary and guest browsing visible. Keep the demo explanation visible while credentials are simulated. The welcome screen came first so the team could see the customer experience while planning the APIs.
 - The team chose a public GitHub learning repo so reviewers can see progress. Leave credentials, customer data and local exports out. The team wants gradual explanations, small reviewed steps and regular commits. A Git commit is a saved project change.
 
