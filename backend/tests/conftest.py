@@ -1,5 +1,8 @@
 """Test setup: every test run uses a separate database, food_delivery_test, never your normal data."""
 import os
+import secrets
+
+os.environ["OTP_SECRET"] = secrets.token_hex(32)
 
 os.environ.setdefault("MONGO_URL", os.environ.get("TEST_MONGO_URL", "mongodb://127.0.0.1:27017/?directConnection=true"))
 os.environ["DB_NAME"] = "food_delivery_test"

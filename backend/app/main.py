@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.core.responses import install_error_handlers
 from app.db import mongo
 from app.routers import router
+from app.otp import otp_router
 
 
 @asynccontextmanager
@@ -28,4 +29,5 @@ app.add_middleware(
     allow_headers=["Content-Type", "Idempotency-Key"],
 )
 install_error_handlers(app)
+app.include_router(otp_router, prefix="/api/v1")
 app.include_router(router, prefix="/api/v1")

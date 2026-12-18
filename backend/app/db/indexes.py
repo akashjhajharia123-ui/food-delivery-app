@@ -15,6 +15,10 @@ VALIDATORS = {name: {"$jsonSchema": shape} for name, shape in SHAPES.items()}
 RETIRED = ("restaurants", "deals", "coupons", "coupon_uses", "zones", "password_resets", "combos", "reviews", "refund_requests", "alerts")
 
 INDEXES = {
+    "otp_codes": [([("phone", 1), ("purpose", 1)], {"unique": True}),
+                  ([("verification_id", 1)], {"unique": True}),
+                  ([("delete_at", 1)], {"expireAfterSeconds": 0})],
+    "rate_limits": [([("delete_at", 1)], {"expireAfterSeconds": 0})],
     "users": [
         ([(field, ASCENDING)], {"name": f"unique_{field}_when_present", "unique": True,
                                 "partialFilterExpression": {field: {"$type": "string"}}})
@@ -30,7 +34,7 @@ INDEXES = {
     "partner_earnings": [([("order_id", ASCENDING)], {"unique": True})],
     "complaints": [([("ticket_no", ASCENDING)], {"unique": True}), ([ ("order_id", ASCENDING)], {})],
     "notifications": [([("user_id", ASCENDING), ("created_at", DESCENDING)], {}), ([ ("created_at", ASCENDING)], {"expireAfterSeconds": 7776000})],
-    "fake_outbox": [([("created_at", ASCENDING)], {"expireAfterSeconds": 604800})],
+    "fake_outbox": [([("delete_at", 1)], {"expireAfterSeconds": 0}), ([("created_at", ASCENDING)], {"expireAfterSeconds": 604800})],
     "audit_logs": [([("actor_id", ASCENDING), ("created_at", DESCENDING)], {})],
     "data_requests": [([("user_id", ASCENDING), ("status", ASCENDING)], {})],
     "files": [([("metadata.owner_id", ASCENDING), ("metadata.kind", ASCENDING)], {})],

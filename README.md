@@ -64,8 +64,9 @@ The team foundation combines the backend startup work and redesigned login scree
 - **Guests can browse.** `/api/v1/customer/home`, `/customer/meals` and `/customer/search` work without signing in. Search shows sold-out meals at the bottom and no longer saves history on every read.
 - **Old features removed.** Deal and coupon code is gone. `otp_codes` is no longer marked for retirement, so setup keeps it.
 - **Sample data.** `python -m app.db.seed` loads a pickup address, fees, 6 categories, 5 cuisines and 10 meals (one combo, one sold out). Safe to run many times.
-- **Tests.** 12 backend tests pass against a separate `food_delivery_test` database.
-- **Still pending.** Mobile-only accounts and the OTP collections (Step 2), the OTP request and verify APIs (Steps 3–4), and connecting the screens (Step 5). Other backend routes are drafts, not run end to end.
+- **Tests.** Backend tests run against a separate `food_delivery_test` database.
+- **Mobile login.** The database supports phone-only customers. The [OTP request endpoint](docs/request-otp.md) writes to MongoDB. Set a separate random OTP_SECRET of at least 32 characters in your local .env. The explorer still shows the earlier 16 collections.
+- **Still pending.** Verifying OTPs, creating real mobile sessions, reading the encrypted SMS in the demo inbox and connecting the screens. Other backend routes are drafts, not run end to end.
 
 ## Run the backend
 

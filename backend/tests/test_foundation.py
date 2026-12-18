@@ -86,7 +86,11 @@ async def test_admin_can_set_pickup_address(client):
 
 async def test_setup_keeps_otp_codes_collection(client):
     db = mongo.get_db()
-    await db.otp_codes.insert_one({"phone": "+919800000000"})
+    import uuid
+    response = await client.post("/auth/otp/request",
+        json={"phone": "9800000000", "device_id": str(uuid.uuid4())},
+        headers={"Idempotency-Key": str(uuid.uuid4())})
+    assert response.status_code == 200
     await indexes.setup()
     assert await db.otp_codes.count_documents({}) == 1
 

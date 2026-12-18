@@ -41,6 +41,11 @@ BILL = obj("total_paise items_paise", total_paise=MONEY, items_paise=MONEY, pack
 PARTNER = obj("online", online=BOOL, vehicle=obj("type number",type=NAME,number=NAME), documents_file_ids=IDS,
               last_location=POINT, rejection_reason=STR, cash_in_hand_paise=MONEY)
 SHAPES = {
+    "otp_codes": obj("phone purpose verification_id otp_hash attempts expires_at delete_at",
+                     phone=NAME, purpose=enum("mobile_login"), verification_id=NAME, otp_hash=NAME,
+                     attempts=MONEY, blocked_until=DATE, expires_at=DATE, delete_at=DATE),
+    "rate_limits": obj("_id delete_at", _id=NAME, delete_at=DATE, sends=array(DATE),
+                       failures=array(DATE), outcome=kind("object"), fingerprint=NAME),
     "users": obj("role status", name=NAME, email=NAME, password_hash=NAME,
                  role=enum("customer","partner","admin"), status=enum("active","pending","rejected","blocked"),
                  phone=kind(["string","null"]), phone_verified_at=DATE, addresses=array(ADDRESS,maxItems=10), favourite_meal_ids=IDS,
