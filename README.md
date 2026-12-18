@@ -21,7 +21,7 @@ npm run start
 
 Open [the welcome screen](http://127.0.0.1:3000/). The prototype runs independently of MongoDB and FastAPI.
 
-- **Mobile** accepts a sample Indian phone number. Request a code and read it in the **Demo inbox**.
+- **Mobile** accepts a sample Indian phone number. Request a code and read it in the **Demo inbox**. New customers can save their name or choose **Skip for now**. This browser remembers the demo greeting for seven days or until sign-out. The preview does not provide a real login session. The order API requires a name before accepting an order. Checkout and saving names to the server are still pending.
 - **Email** lets you try registration, verification, login and password recovery with test data.
 - **Guest** opens a sample menu with three meals.
 
@@ -29,11 +29,11 @@ Sign-in uses a simulator in the browser. Use test data only. Real server-side mo
 
 ### Check the frontend
 
-With the app running on port 3000, run `npm test` from `frontend/` in a second terminal with Google Chrome installed. The [Playwright tests](frontend/tests/login.test.mjs) run 5 login journeys (welcome, mobile OTP sign-up, OTP lock, email sign-in with forgot and reset, email sign-up with verification) at four screen sizes, 20 checks in all.
+With the app running on port 3000, run `npm test` from `frontend/` in a second terminal with Google Chrome installed. The [Playwright tests](frontend/tests/login.test.mjs) run 6 login journeys (welcome, mobile OTP sign-up, skipping the name and returning, OTP lock, email sign-in with forgot and reset, email sign-up with verification) at four screen sizes, 24 checks in all.
 
 ### Login screens and the mock API
 
-All screens call the backend only through [`frontend/app/lib/api.ts`](frontend/app/lib/api.ts). Until the FastAPI auth endpoints exist, it answers from a stand-in in [`mock-server.ts`](frontend/app/lib/mock-server.ts) that follows the same rules (5-minute OTP, 30-second resend, 5 wrong codes lock for 15 minutes, 10-minute registration ticket, 15-minute single-use reset link) and the same reply shapes. Codes and links appear in the **Demo inbox** at the bottom of the panel. Keep the simulator enabled for the full login walkthrough. The API client has a real-server setting, but several planned login routes do not exist yet. Use `npm run typecheck` to check TypeScript and `npm run build` for a production build.
+All screens call the backend only through [`frontend/app/lib/api.ts`](frontend/app/lib/api.ts). Until the FastAPI auth endpoints exist, it answers from a stand-in in [`mock-server.ts`](frontend/app/lib/mock-server.ts) that follows the same rules (5-minute OTP, 30-second resend, 5 wrong codes lock for 15 minutes, 15-minute single-use reset link) and the same reply shapes. Codes and links appear in the **Demo inbox** at the bottom of the panel. Keep the simulator enabled for the full login walkthrough. The API client has a real-server setting, but several planned login routes do not exist yet. Use `npm run typecheck` to check TypeScript and `npm run build` for a production build.
 
 ## Review the project
 

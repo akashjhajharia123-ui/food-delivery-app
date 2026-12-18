@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CircleHelp, X } from 'lucide-react';
 import { CheckEmail, EmailStep, ForgotStep, OtpStep, ProfileStep, ResetStep, Welcome, type Screen } from './auth';
 import { DemoInbox } from './inbox';
@@ -18,7 +18,7 @@ function About() {
         <button type="button" className="close" aria-label="Close" onClick={() => dialog.current?.close()}><X size={20} /></button>
       </div>
       <p>Sign in with mobile or email, or explore as a guest. Codes and links go to the demo inbox instead of your phone or email.</p>
-      <p>Everything runs in your browser for now and resets when you refresh. No real messages, payments or orders.</p>
+      <p>This browser remembers your mobile demo greeting for seven days or until you sign out. No real messages, payments or orders.</p>
     </dialog>
   </>;
 }
@@ -36,6 +36,10 @@ export default function Home() {
   const [linkError, alertLink] = useState('');
   const go = (next: Screen) => { alertLink(''); if (next.name === 'otp') setLastPhone(next.phone); setScreen(next); };
   const signedIn = (user: User, note?: string) => setScreen({ name: 'home', user, note });
+  useEffect(() => {
+    const user = api.restoreDemo();
+    if (user) setScreen({ name: 'home', user });
+  }, []);
   const back = backTo[screen.name];
 
   async function onLink(action: 'verify' | 'reset', token: string) {
@@ -54,7 +58,7 @@ export default function Home() {
         {linkError && <p className="alert" role="alert">{linkError}</p>}
         {screen.name === 'welcome' && <Welcome go={go} initial={lastPhone} />}
         {screen.name === 'otp' && <OtpStep go={go} phone={screen.phone} onSignedIn={u => signedIn(u)} />}
-        {screen.name === 'profile' && <ProfileStep go={go} phone={screen.phone} onSignedIn={u => signedIn(u, 'Account created.')} />}
+        {screen.name === 'profile' && <ProfileStep user={screen.user} phone={screen.phone} onSignedIn={u => signedIn(u, 'Account created.')} />}
         {screen.name === 'email' && <EmailStep go={go} tab={screen.tab} onSignedIn={u => signedIn(u)} />}
         {screen.name === 'check-email' && <CheckEmail go={go} email={screen.email} />}
         {screen.name === 'forgot' && <ForgotStep go={go} />}

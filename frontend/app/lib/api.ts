@@ -8,7 +8,7 @@ export type ApiOk<T> = { ok: true; message: string; data: T };
 export type ApiFail = { ok: false; error_code: string; message: string; retry_after?: number; attempts_left?: number };
 export type ApiResult<T> = ApiOk<T> | ApiFail;
 
-export type User = { id: string; name: string; phone: string | null; email: string | null; role: 'customer' };
+export type User = { id: string; name: string | null; phone: string | null; email: string | null; role: 'customer' };
 export type InboxMessage = { id: string; channel: 'sms' | 'email'; to: string; subject?: string; body: string; link?: { label: string; token: string; action: 'verify' | 'reset' }; at: number };
 
 const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK_API !== 'false';
@@ -45,9 +45,10 @@ export const api = {
   requestOtp: (phone: string) =>
     call<{ expires_in: number; resend_after: number }>('POST', '/auth/otp/request', { phone, device_id: deviceId() }, crypto.randomUUID()),
   verifyOtp: (phone: string, code: string) =>
-    call<{ result: 'signed_in'; user: User } | { result: 'registration_required'; ticket_expires_in: number }>('POST', '/auth/otp/verify', { phone, code }),
-  registerMobile: (name: string, acceptTerms: boolean, marketingOptIn: boolean) =>
-    call<{ user: User }>('POST', '/auth/register/mobile', { name, accept_terms: acceptTerms, marketing_opt_in: marketingOptIn }),
+    call<{ result: 'signed_in' | 'created'; user: User }>('POST', '/auth/otp/verify', { phone, code }),
+  saveMobileName: (name: string) =>
+    call<{ user: User }>('PATCH', '/customer/profile', { name }),
+  restoreDemo: () => USE_MOCK ? mockServer.restoreDemo() : null,
   emailSignIn: (email: string, password: string) =>
     call<{ user: User }>('POST', '/auth/login', { email, password }),
   emailRegister: (name: string, email: string, password: string, acceptTerms: boolean, marketingOptIn: boolean) =>

@@ -1,10 +1,10 @@
-// STAND-IN BACKEND FOR THE DEMO. It runs in the browser and keeps data in memory only,
-// so a page refresh clears it. It follows the same rules as the planned FastAPI endpoints
+// STAND-IN BACKEND FOR THE DEMO. It runs in the browser.
+// Only the mobile greeting survives a refresh. It follows the same rules as the planned FastAPI endpoints
 // so the screens can be built and tested now. It is never used when NEXT_PUBLIC_USE_MOCK_API=false.
 import type { ApiResult, InboxMessage, User } from './api';
 
 const MIN = 60_000;
-const OTP_TTL = 5 * MIN, RESEND_GAP = 30_000, TICKET_TTL = 10 * MIN, BLOCK = 15 * MIN, RESET_TTL = 15 * MIN;
+const OTP_TTL = 5 * MIN, RESEND_GAP = 30_000, BLOCK = 15 * MIN, RESET_TTL = 15 * MIN;
 
 type Account = User & { password?: string; emailVerified: boolean; failedLogins: number; lockedUntil: number; tokenVersion: number };
 type OtpState = { code?: string; expiresAt: number; attempts: number; blockedUntil: number; lastSentAt: number };
@@ -17,7 +17,6 @@ const accounts: Account[] = [
 const otps = new Map<string, OtpState>();
 const sends: { phone: string; device: string; at: number }[] = [];
 const tokens = new Map<string, { kind: 'reset' | 'verify'; accountId: string; expiresAt: number; used: boolean }>();
-let ticket: { phone: string; expiresAt: number; used: boolean } | null = null;
 let inbox: InboxMessage[] = [];
 let session: Account | null = null;
 
@@ -28,7 +27,16 @@ const ok = <T,>(data: T, message = 'OK'): ApiResult<T> => ({ ok: true, message, 
 const fail = (error_code: string, message: string, extra: { retry_after?: number; attempts_left?: number } = {}): ApiResult<never> =>
   ({ ok: false, error_code, message, ...extra });
 const publicUser = (a: Account): User => ({ id: a.id, name: a.name, phone: a.phone ? '+91' + a.phone : null, email: a.email, role: 'customer' });
-const signIn = (a: Account) => { session = a; return publicUser(a); };
+// Display-only demo state. Never persist a phone, code, password or login credential.
+const demoKey = 'bitezy.mobilePreview';
+function rememberDemo(a: Account) {
+  try {
+    localStorage.setItem(demoKey, JSON.stringify({ name: a.name, until: now() + 7 * 86400000 }));
+  } catch { /* Storage may be disabled. */ }
+}
+const signIn = (a: Account) => { session = a;
+  if (a.phone) rememberDemo(a);
+ return publicUser(a); };
 const send = (msg: Omit<InboxMessage, 'id' | 'at'>) => { inbox = [{ ...msg, id: id(), at: now() }, ...inbox].slice(0, 30); };
 const token = (kind: 'reset' | 'verify', accountId: string, ttl: number) => {
   const value = crypto.randomUUID().replaceAll('-', '');
@@ -93,23 +101,18 @@ const routes: Record<string, (body: any) => ApiResult<any>> = {
     Object.assign(state, { code: undefined, attempts: 0 }); // a code works only once
     const existing = accounts.find(a => a.phone === digits);
     if (existing) return ok({ result: 'signed_in', user: signIn(existing) }, 'Signed in');
-    ticket = { phone: digits, expiresAt: t + TICKET_TTL, used: false };
-    return ok({ result: 'registration_required', ticket_expires_in: 600 }, 'Number verified');
+    const account: Account = { id: id(), name: null, phone: digits, email: null, role: 'customer',
+      emailVerified: false, failedLogins: 0, lockedUntil: 0, tokenVersion: 0 };
+    accounts.push(account);
+    return ok({ result: 'created', user: signIn(account) }, 'Account created');
   },
 
-  'POST /auth/register/mobile': ({ name, accept_terms, marketing_opt_in }) => {
-    if (!ticket || ticket.used || ticket.expiresAt <= now())
-      return fail('REGISTRATION_EXPIRED', 'This took too long. Verify your number again to continue.');
+  'PATCH /customer/profile': ({ name }) => {
+    if (!session) return fail('SIGN_IN_REQUIRED', 'Sign in again.');
     if (!/^[\p{L}][\p{L} .'-]{0,59}$/u.test(String(name ?? '').trim())) return fail('INVALID_NAME', 'Enter your name using letters only.');
-    if (accept_terms !== true) return fail('TERMS_REQUIRED', 'Accept the Terms and Privacy Policy to create your account.');
-    ticket.used = true;
-    const existing = accounts.find(a => a.phone === ticket!.phone);
-    if (existing) return ok({ user: signIn(existing) }, 'Signed in');
-    const account: Account = { id: id(), name: String(name).trim(), phone: ticket.phone, email: null, role: 'customer',
-      emailVerified: false, failedLogins: 0, lockedUntil: 0, tokenVersion: 0 };
-    void marketing_opt_in; // saved with the consent record in the real backend
-    accounts.push(account);
-    return ok({ user: signIn(account) }, 'Account created');
+    session.name = String(name).trim();
+    rememberDemo(session);
+    return ok({ user: publicUser(session) }, 'Name saved');
   },
 
   'POST /auth/login': ({ email, password }) => {
@@ -192,7 +195,7 @@ const routes: Record<string, (body: any) => ApiResult<any>> = {
     return ok({ user: signIn(account) }, 'Password changed');
   },
 
-  'POST /auth/logout': () => { session = null; return ok(null, 'Signed out'); },
+  'POST /auth/logout': () => { session = null; try { localStorage.removeItem(demoKey); } catch {} return ok(null, 'Signed out'); },
   'GET /demo/inbox': () => ok(inbox),
 };
 
@@ -201,6 +204,14 @@ export const mockServer = {
     await new Promise(resolve => setTimeout(resolve, 350)); // feel of a real network call
     const route = routes[`${method} ${path}`];
     return route ? route(body ?? {}) : fail('NOT_FOUND', 'Not Found');
+  },
+  restoreDemo(): User | null {
+    try {
+      const saved = JSON.parse(localStorage.getItem(demoKey) ?? 'null');
+      if (saved?.until > now() && (saved.name === null || typeof saved.name === 'string'))
+        return { id: 'preview', role: 'customer', name: saved.name, phone: null, email: null };
+    } catch { /* Missing or invalid demo state. */ }
+    return null;
   },
   currentUser: () => (session ? publicUser(session) : null),
 };
