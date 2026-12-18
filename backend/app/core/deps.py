@@ -30,7 +30,7 @@ def require_role(*roles: str):
 
 def public_user(user: dict) -> dict:
     return {
-        "id": str(user["_id"]), "name": user["name"], "email": user["email"],
+        "id": str(user["_id"]), "name": user.get("name"), "email": user.get("email"),
         "phone": user.get("phone"), "role": user["role"], "status": user["status"],
         "wallet_balance_paise": user.get("wallet_balance_paise", 0),
         "partner": user.get("partner") if user.get("role") == "partner" else None,

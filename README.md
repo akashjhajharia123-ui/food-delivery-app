@@ -25,7 +25,7 @@ Open [the welcome screen](http://127.0.0.1:3000/). The prototype runs independen
 - **Email** lets you try registration, verification, login and password recovery with test data.
 - **Guest** opens a sample menu with three meals.
 
-Sign-in uses a simulator in the browser. Use test data only. Real server-side mobile verification and MongoDB-backed registration still need implementation.
+Sign-in uses a simulator in the browser. Use test data only. The backend handles mobile verification and registration separately. The demo still uses simulated accounts.
 
 ### Check the frontend
 
@@ -65,8 +65,8 @@ The team foundation combines the backend startup work and redesigned login scree
 - **Old features removed.** Deal and coupon code is gone. `otp_codes` is no longer marked for retirement, so setup keeps it.
 - **Sample data.** `python -m app.db.seed` loads a pickup address, fees, 6 categories, 5 cuisines and 10 meals (one combo, one sold out). Safe to run many times.
 - **Tests.** Backend tests run against a separate `food_delivery_test` database.
-- **Mobile login.** The database supports phone-only customers. The [OTP request endpoint](docs/request-otp.md) writes to MongoDB. Set a separate random OTP_SECRET of at least 32 characters in your local .env. The explorer still shows the earlier 16 collections.
-- **Still pending.** Verifying OTPs, creating real mobile sessions, reading the encrypted SMS in the demo inbox and connecting the screens. Other backend routes are drafts, not run end to end.
+- **Mobile login.** The database supports phone-only customers. The [OTP request and verification endpoints](docs/request-otp.md) use MongoDB and issue a seven-day login cookie by default. Set a separate random OTP_SECRET of at least 32 characters in your local .env. The explorer still shows the earlier 16 collections.
+- **Still pending.** Reading the encrypted SMS in the demo inbox and connecting the screens. Other backend routes are drafts, not run end to end.
 
 ## Run the backend
 

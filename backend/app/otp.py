@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.core.config import settings
+from app.core.deps import public_user
+from app.core.security import create_token
 from app.core.responses import ApiError, error_body, ok
 from app.core.secure_fields import protect_text
 from app.db.mongo import get_db
@@ -88,7 +90,7 @@ async def issue(db, session, phone, device, ip, key):
             field = "failures"
         else:
             expiry = now + timedelta(minutes=5)
-            attempts = 0 if current.get("blocked_until") else current.get("attempts", 0)
+            attempts = current.get("attempts", 0) if current and current["delete_at"] > now else 0
             await db.otp_codes.replace_one(selector, {
                 **selector, "verification_id": verification_id,
                 "otp_hash": digest("otp", verification_id, code), "attempts": attempts,
@@ -148,3 +150,70 @@ async def request_otp(request: Request, payload: dict, idempotency_key: str | No
     body = result["body"]
     headers = {"Retry-After": str(body["retry_after"])} if "retry_after" in body else {}
     return JSONResponse(body, status_code=result["status"], headers=headers)
+
+
+async def verify_challenge(db, session, verification_id, code):
+    now = now_utc()
+    row = await db.otp_codes.find_one(
+        {"verification_id": verification_id, "purpose": "mobile_login"}, session=session)
+    if row and row.get("blocked_until", now) > now:
+        wait = math.ceil((row["blocked_until"] - now).total_seconds())
+        return ApiError(429, "OTP_VERIFICATION_BLOCKED", "Try again later.", wait)
+    if not row or row["expires_at"] <= now:
+        return ApiError(410, "OTP_EXPIRED", "Request a new code to continue.")
+
+    selector = {"_id": row["_id"], "verification_id": verification_id}
+    if not hmac.compare_digest(row["otp_hash"], digest("otp", verification_id, code)):
+        attempts = row["attempts"] + 1
+        changes = {"attempts": attempts, "updated_at": now}
+        if attempts >= 5:
+            until = now + timedelta(minutes=15)
+            changes.update(blocked_until=until, delete_at=until, expires_at=now)
+        await db.otp_codes.update_one(selector, {"$set": changes}, session=session)
+        # Return errors so the transaction commits the failed attempt.
+        if attempts >= 5:
+            return ApiError(429, "OTP_VERIFICATION_BLOCKED", "Try again in 15 minutes.", 900)
+        return ApiError(400, "OTP_INCORRECT", f"Incorrect code. {5 - attempts} attempts left.")
+
+    # Consuming the code and creating the customer must succeed together.
+    await db.otp_codes.delete_one(selector, session=session)
+    user = await db.users.find_one({"phone": row["phone"]}, session=session)
+    if user:
+        if (user["role"] != "customer" or user["status"] != "active"
+                or "deleted_at" in user or not user.get("phone_verified_at")):
+            return ApiError(403, "MOBILE_LOGIN_UNAVAILABLE", "Mobile login unavailable for this account.")
+        return "signed_in", user
+
+    user = dict(phone=row["phone"], phone_verified_at=now, role="customer", status="active",
+                token_version=0, failed_logins=0, wallet_balance_paise=0, addresses=[],
+                recent_searches=[], veg_mode=False, created_at=now, updated_at=now)
+    inserted = await db.users.insert_one(user, session=session)
+    user["_id"] = inserted.inserted_id
+    return "created", user
+
+
+@otp_router.post("/auth/otp/verify")
+async def verify_otp(payload: dict):
+    verification_id = valid_uuid(payload.get("verification_id"), "INVALID_VERIFICATION_ID")
+    code = payload.get("code")
+    if not isinstance(code, str) or not re.fullmatch("[0-9]{6}", code):
+        raise ApiError(422, "INVALID_OTP", "Enter six digits.")
+    if len(settings.otp_secret) < 32 or settings.otp_secret == settings.jwt_secret:
+        raise ApiError(503, "OTP_UNAVAILABLE", "Mobile login is not configured.")
+    db = get_db()
+
+    async def transaction(session):
+        return await verify_challenge(db, session, verification_id, code)
+
+    try:
+        async with db.client.start_session() as session:
+            outcome = await session.with_transaction(transaction)
+    except PyMongoError:
+        raise ApiError(500, "INTERNAL_SERVER_ERROR", "Could not verify the code.") from None
+    if isinstance(outcome, ApiError):
+        raise outcome
+    result, user = outcome
+    response = JSONResponse(ok({"result": result, "user": public_user(user)}, "Signed in"))
+    response.set_cookie("access_token", create_token(user), httponly=True, secure=settings.cookie_secure,
+                        samesite="lax", max_age=settings.jwt_expire_minutes * 60, path="/")
+    return response

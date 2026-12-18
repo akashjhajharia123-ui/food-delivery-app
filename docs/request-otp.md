@@ -2,7 +2,7 @@
 
 **Implemented in the backend. The browser demo still simulates requests.**
 
-`POST /api/v1/auth/otp/request` is public. A first-time visitor and a returning customer receive the same response. Verification is a separate, planned step. It will sign in existing customers or create a new mobile account with an optional name.
+`POST /api/v1/auth/otp/request` is public. A first-time visitor and a returning customer receive the same response. Verification is a separate step. It can sign in existing customers or create a new mobile account with an optional name.
 
 ## Example request
 
@@ -79,4 +79,12 @@ Run manual checks and automated tests for valid and malformed input, duplicate a
 
 Use a separate random OTP_SECRET of at least 32 characters in the local environment. Do not reuse JWT_SECRET. The OTP hash uses this new secret. The demo outbox uses the existing encryption helper. MongoDB must support transactions so sending and updating limits succeed or fail together. The simulator counts up to five failed sends per scope per hour. If the database itself fails, the transaction rolls back.
 
-Verification must enforce expiry and single use and extend delete_at through any verification block. Wrong-code handling, actual login sessions and a restricted SMS reader are still pending.
+## Verify a code
+
+Send POST /api/v1/auth/otp/verify with the latest verification_id and a six-digit code as text, including any leading zeros. The server takes the phone number from the challenge.
+
+A successful response includes data.result (created or signed_in) and data.user. A new customer is active with no name or email yet. The browser receives an HttpOnly cookie, inaccessible to page scripts, lasting seven days by default. GET /api/v1/auth/me checks the session. POST /api/v1/auth/logout clears the browser cookie.
+
+An invalid, expired, consumed or replaced challenge cannot sign in. Five incorrect entries block both sending and verifying for 15 minutes, including across resends. A database transaction consumes the challenge together with account creation. Only active customers with a previously verified number can use mobile login on an existing account. If an email account holds an unverified number, use email login until account linking is implemented.
+
+The restricted demo inbox reader, frontend integration, guest cart transfer and account linking are separate tasks.
