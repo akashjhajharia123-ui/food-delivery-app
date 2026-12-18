@@ -19,21 +19,25 @@ npm run build
 npm run start
 ```
 
-Open [the welcome screen](http://127.0.0.1:3000/). The prototype runs independently of MongoDB and FastAPI.
+Open [the welcome screen](http://127.0.0.1:3000/). By default, the frontend runs on its own. Enable connected mobile login below to use FastAPI and MongoDB.
 
-- **Mobile** accepts a sample Indian phone number. Request a code and read it in the **Demo inbox**. New customers can save their name or choose **Skip for now**. This browser remembers the demo greeting for seven days or until sign-out. The preview does not provide a real login session. The order API requires a name before accepting an order. Checkout and saving names to the server are still pending.
+- **Mobile** accepts a sample Indian phone number. Request a code and read it in the **Demo inbox**. New customers can save their name or choose **Skip for now**. Connected mode saves the name in MongoDB. The order API requires a name before accepting an order. The checkout screen is still pending.
 - **Email** lets you try registration, verification, login and password recovery with test data.
 - **Guest** opens a sample menu with three meals.
 
-Sign-in uses a simulator in the browser. Use test data only. The backend handles mobile verification and registration separately. The demo still uses simulated accounts.
+### Connected mobile login
+
+Use fictional phone numbers only. Anyone with access to the local demo can request a code for a test number. This does not verify ownership of a real phone. Keep the demo private and never enable this inbox on a public server.
+
+1. Follow the backend setup below. In the project .env set DEMO_SMS_ENABLED=true and supply a separate random OTP_SECRET. Recreate the API after configuration changes with `docker compose up -d --no-deps api`. Run `docker compose exec api python -m app.db.indexes` to apply the 18 collection definitions.
+2. Set NEXT_PUBLIC_MOBILE_API=true in frontend/.env.local and rebuild and restart the frontend. Use http://127.0.0.1:3000 so the browser and API use the same host. The default API is http://127.0.0.1:8001/api/v1.
+3. Request a code, open Demo inbox in that browser and enter the six digits. A signed browser cookie limits the inbox to the latest active request. The login session lasts seven days by default. Refreshing returns you to the sample menu. Sign out to end the browser session.
+
+Email login, password recovery and guest browsing remain simulated. For a browser-only walkthrough set NEXT_PUBLIC_MOBILE_API=false and rebuild.
 
 ### Check the frontend
 
-With the app running on port 3000, run `npm test` from `frontend/` in a second terminal with Google Chrome installed. The [Playwright tests](frontend/tests/login.test.mjs) run 6 login journeys (welcome, mobile OTP sign-up, skipping the name and returning, OTP lock, email sign-in with forgot and reset, email sign-up with verification) at four screen sizes, 24 checks in all.
-
-### Login screens and the mock API
-
-All screens call the backend only through [`frontend/app/lib/api.ts`](frontend/app/lib/api.ts). Until the FastAPI auth endpoints exist, it answers from a stand-in in [`mock-server.ts`](frontend/app/lib/mock-server.ts) that follows the same rules (5-minute OTP, 30-second resend, 5 wrong codes lock for 15 minutes, 15-minute single-use reset link) and the same reply shapes. Codes and links appear in the **Demo inbox** at the bottom of the panel. Keep the simulator enabled for the full login walkthrough. The API client has a real-server setting, but several planned login routes do not exist yet. Use `npm run typecheck` to check TypeScript and `npm run build` for a production build.
+The 24 checks in `npm test` use the browser-only mode. Run them from frontend with Chrome installed and the browser-only server running. For connected checks, point a separate frontend build at a disposable test API using NEXT_PUBLIC_API_URL and enable the demo inbox. Set MOBILE_TEST_URL to that frontend URL and run `node --test tests/mobile-api.test.mjs`. This creates two test customers and checks name saving, skipping, session restoration, inbox isolation and sign-out.
 
 ## Review the project
 
@@ -66,7 +70,7 @@ The team foundation combines the backend startup work and redesigned login scree
 - **Sample data.** `python -m app.db.seed` loads a pickup address, fees, 6 categories, 5 cuisines and 10 meals (one combo, one sold out). Safe to run many times.
 - **Tests.** Backend tests run against a separate `food_delivery_test` database.
 - **Mobile login.** The database supports phone-only customers. The [OTP request and verification endpoints](docs/request-otp.md) use MongoDB and issue a seven-day login cookie by default. Set a separate random OTP_SECRET of at least 32 characters in your local .env. The explorer still shows the earlier 16 collections.
-- **Still pending.** Reading the encrypted SMS in the demo inbox and connecting the screens. Other backend routes are drafts, not run end to end.
+- **Still pending.** Email integration, guest cart transfer, account linking and checkout screens. Other backend routes are drafts, not run end to end.
 
 ## Run the backend
 

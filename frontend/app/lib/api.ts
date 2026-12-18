@@ -1,7 +1,4 @@
-// Every call from the screens to the backend goes through this file.
-// Today it uses a stand-in ("mock") backend that follows the planned API contract
-// (docs/request-otp.md and docs/HANDOVER.md). When the FastAPI endpoints are ready,
-// set NEXT_PUBLIC_USE_MOCK_API=false and the same functions call the real server.
+// Only mobile login can use the local API. Email and guest flows remain demos.
 import { mockServer } from './mock-server';
 
 export type ApiOk<T> = { ok: true; message: string; data: T };
@@ -11,11 +8,12 @@ export type ApiResult<T> = ApiOk<T> | ApiFail;
 export type User = { id: string; name: string | null; phone: string | null; email: string | null; role: 'customer' };
 export type InboxMessage = { id: string; channel: 'sms' | 'email'; to: string; subject?: string; body: string; link?: { label: string; token: string; action: 'verify' | 'reset' }; at: number };
 
-const USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK_API !== 'false';
+export const liveMobile = process.env.NEXT_PUBLIC_MOBILE_API === 'true';
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:8001/api/v1';
 
 async function call<T>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<ApiResult<T>> {
-  if (USE_MOCK) return mockServer.handle<T>(method, path, body);
+  const mobile = path.startsWith('/auth/otp/') || ['/customer/profile', '/auth/customer-session', '/auth/logout', '/demo/inbox'].includes(path);
+  if (!liveMobile || !mobile) return mockServer.handle<T>(method, path, body);
   try {
     const response = await fetch(BASE + path, {
       method,
@@ -41,14 +39,28 @@ export function deviceId(): string {
   }
 }
 
+let challenge: { phone: string; id: string } | undefined;
+let retry: { phone: string; key: string } | undefined;
+
 export const api = {
-  requestOtp: (phone: string) =>
-    call<{ expires_in: number; resend_after: number }>('POST', '/auth/otp/request', { phone, device_id: deviceId() }, crypto.randomUUID()),
+  async requestOtp(phone: string) {
+    const key = retry?.phone === phone ? retry.key : crypto.randomUUID();
+    const res = await call<{ expires_in: number; resend_after: number; verification_id: string }>(
+      'POST', '/auth/otp/request', { phone, device_id: deviceId() }, key);
+    retry = !res.ok && res.error_code === 'NETWORK_ERROR' ? { phone, key } : undefined;
+    if (res.ok && liveMobile) challenge = { phone, id: res.data.verification_id };
+    return res;
+  },
   verifyOtp: (phone: string, code: string) =>
-    call<{ result: 'signed_in' | 'created'; user: User }>('POST', '/auth/otp/verify', { phone, code }),
+    call<{ result: 'signed_in' | 'created'; user: User }>('POST', '/auth/otp/verify',
+      liveMobile ? { verification_id: challenge?.phone === phone ? challenge.id : undefined, code } : { phone, code }),
   saveMobileName: (name: string) =>
     call<{ user: User }>('PATCH', '/customer/profile', { name }),
-  restoreDemo: () => USE_MOCK ? mockServer.restoreDemo() : null,
+  async restore() {
+    if (!liveMobile) return mockServer.restoreDemo();
+    const res = await call<{ user: User | null }>('GET', '/auth/customer-session');
+    return res.ok ? res.data.user : null;
+  },
   emailSignIn: (email: string, password: string) =>
     call<{ user: User }>('POST', '/auth/login', { email, password }),
   emailRegister: (name: string, email: string, password: string, acceptTerms: boolean, marketingOptIn: boolean) =>
@@ -56,8 +68,18 @@ export const api = {
   forgotPassword: (email: string) => call<null>('POST', '/auth/password/forgot', { email }),
   resetPassword: (token: string, password: string) => call<{ user: User }>('POST', '/auth/password/reset', { token, password }),
   verifyEmail: (token: string) => call<{ user: User }>('POST', '/auth/email/verify', { token }),
-  signOut: () => call<null>('POST', '/auth/logout'),
-  demoInbox: () => call<InboxMessage[]>('GET', '/demo/inbox'),
+  async signOut() {
+    challenge = undefined;
+    if (liveMobile && !mockServer.currentUser()) return call<null>('POST', '/auth/logout');
+    return mockServer.handle<null>('POST', '/auth/logout', {});
+  },
+  async demoInbox(): Promise<ApiResult<InboxMessage[]>> {
+    const local = await mockServer.handle<InboxMessage[]>('GET', '/demo/inbox', {});
+    if (!liveMobile || !local.ok) return local;
+    const sms = await call<InboxMessage[]>('GET', '/demo/inbox');
+    if (!sms.ok) return local.data.length ? local : sms;
+    return { ...sms, data: [...sms.data, ...local.data].sort((a,b) => b.at - a.at) };
+  },
 };
 
 // Same rules as the backend. The screen checks them for quick feedback; the server checks again.

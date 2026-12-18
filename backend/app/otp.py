@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.deps import public_user
 from app.core.security import create_token
 from app.core.responses import ApiError, error_body, ok
-from app.core.secure_fields import protect_text
+from app.core.secure_fields import protect_text, reveal_text
 from app.db.mongo import get_db
 
 otp_router = APIRouter()
@@ -98,7 +98,7 @@ async def issue(db, session, phone, device, ip, key):
             }, upsert=True, session=session)
             await db.fake_outbox.insert_one({
                 "channel": "sms", "to": phone, "body": ciphertext, "encrypted": True,
-                "subject": "Mobile login", "created_at": now, "updated_at": now,
+                "subject": "Mobile login", "verification_id": verification_id, "created_at": now, "updated_at": now,
                 "delete_at": now + DAY,
             }, session=session)
             outcome = {"status": 200, "body": ok({
@@ -149,7 +149,38 @@ async def request_otp(request: Request, payload: dict, idempotency_key: str | No
         raise ApiError(500, "INTERNAL_SERVER_ERROR", "Could not request a code.") from None
     body = result["body"]
     headers = {"Retry-After": str(body["retry_after"])} if "retry_after" in body else {}
-    return JSONResponse(body, status_code=result["status"], headers=headers)
+    headers["Cache-Control"] = "no-store"
+    response = JSONResponse(body, status_code=result["status"], headers=headers)
+    if result["status"] == 200 and demo_allowed(request):
+        key_id = body["data"]["verification_id"]
+        response.set_cookie("demo_sms", key_id + "." + digest("inbox", key_id),
+                            path="/api/v1/demo", httponly=True, secure=settings.cookie_secure,
+                            samesite="strict", max_age=300)
+    return response
+
+
+def demo_allowed(request):
+    return (settings.demo_sms_enabled and request.url.hostname in {"127.0.0.1", "localhost"}
+            and request.headers.get("origin") in settings.cors_origin_list)
+
+
+@otp_router.get("/demo/inbox")
+async def demo_sms(request: Request):
+    if not demo_allowed(request):
+        raise ApiError(404, "NOT_FOUND", "Demo inbox unavailable.")
+    key, _, signature = request.cookies.get("demo_sms", "").partition(".")
+    messages = []
+    if key and hmac.compare_digest(signature.encode(), digest("inbox", key).encode()):
+        db = get_db()
+        active = await db.otp_codes.find_one({"verification_id": key, "expires_at": {"$gt": now_utc()}})
+        if active:
+            msg = await db.fake_outbox.find_one({"verification_id": key, "channel": "sms",
+                                                 "to": active["phone"], "subject": "Mobile login"})
+            if msg:
+                messages.append({"id": key, "channel": "sms", "to": "•••• " + active["phone"][-4:],
+                                 "body": reveal_text(msg["body"]),
+                                 "at": int(msg["created_at"].replace(tzinfo=timezone.utc).timestamp()*1000)})
+    return JSONResponse(ok(messages), headers={"Cache-Control": "no-store"})
 
 
 async def verify_challenge(db, session, verification_id, code):

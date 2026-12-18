@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CircleHelp, X } from 'lucide-react';
 import { CheckEmail, EmailStep, ForgotStep, OtpStep, ProfileStep, ResetStep, Welcome, type Screen } from './auth';
 import { DemoInbox } from './inbox';
-import { api, type User } from './lib/api';
+import { api, liveMobile, type User } from './lib/api';
 import { MenuPreview } from './menu-preview';
 import { Showcase } from './showcase';
 
@@ -18,7 +18,7 @@ function About() {
         <button type="button" className="close" aria-label="Close" onClick={() => dialog.current?.close()}><X size={20} /></button>
       </div>
       <p>Sign in with mobile or email, or explore as a guest. Codes and links go to the demo inbox instead of your phone or email.</p>
-      <p>This browser remembers your mobile demo greeting for seven days or until you sign out. No real messages, payments or orders.</p>
+      <p>{liveMobile ? 'Mobile accounts are saved in local MongoDB. Use test numbers only. Email and meals are simulated.' : 'This browser remembers your mobile demo greeting for seven days or until you sign out.'} No real messages, payments or orders.</p>
     </dialog>
   </>;
 }
@@ -37,8 +37,11 @@ export default function Home() {
   const go = (next: Screen) => { alertLink(''); if (next.name === 'otp') setLastPhone(next.phone); setScreen(next); };
   const signedIn = (user: User, note?: string) => setScreen({ name: 'home', user, note });
   useEffect(() => {
-    const user = api.restoreDemo();
-    if (user) setScreen({ name: 'home', user });
+    let cancelled = false;
+    api.restore().then(user => {
+      if (user && !cancelled) setScreen(current => current.name === 'welcome' ? { name: 'home', user } : current);
+    });
+    return () => { cancelled = true; };
   }, []);
   const back = backTo[screen.name];
 
@@ -66,7 +69,9 @@ export default function Home() {
         {(screen.name === 'guest' || screen.name === 'home') &&
           <MenuPreview user={screen.name === 'home' ? screen.user : null} note={screen.name === 'home' ? screen.note : undefined}
             selected={selected} onSelect={setSelected} onSignIn={() => go({ name: 'welcome' })}
-            onSignOut={async () => { await api.signOut(); go({ name: 'welcome' }); }} />}
+            onSignOut={async () => { const result = await api.signOut();
+              if (result.ok || result.error_code === 'UNAUTHENTICATED') go({ name: 'welcome' });
+              else alertLink(result.message); }} />}
       </div>
       <footer className="panel-foot">
         <DemoInbox onLink={onLink} />

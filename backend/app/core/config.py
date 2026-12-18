@@ -5,6 +5,7 @@ class Settings(BaseSettings):
     mongo_url: str
     db_name: str = "food_delivery"
     jwt_secret: str
+    demo_sms_enabled: bool = False
     otp_secret: str = ""
     jwt_expire_minutes: int = 60 * 24 * 7
     cookie_secure: bool = False

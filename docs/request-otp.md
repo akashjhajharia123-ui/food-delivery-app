@@ -1,6 +1,6 @@
 # Request a mobile one-time password
 
-**Implemented in the backend. The browser demo still simulates requests.**
+**Implemented in the backend. Connected mobile mode uses the backend.**
 
 `POST /api/v1/auth/otp/request` is public. A first-time visitor and a returning customer receive the same response. Verification is a separate step. It can sign in existing customers or create a new mobile account with an optional name.
 
@@ -45,7 +45,7 @@ Times are in seconds. Never return the code or reveal whether an account exists.
 | --- | --- |
 | `otp_codes` | One record per number and purpose. Store a keyed hash, expiry, verification attempts and block time. |
 | `rate_limits` | Track rolling limits for phone, device and IP. Keep relevant history across code expiry. |
-| `fake_outbox` | One encrypted message per successful demo send, stored for a future restricted inbox. Remove OTP messages after 24 hours. |
+| `fake_outbox` | One encrypted message per successful demo send, readable in the requesting browser while the challenge is active. Remove OTP messages after 24 hours. |
 
 No customer record is created by this request. Check expiry during verification. MongoDB automatic cleanup can occur later. Mask phone numbers in server logs and omit codes and passwords.
 
@@ -87,4 +87,6 @@ A successful response includes data.result (created or signed_in) and data.user.
 
 An invalid, expired, consumed or replaced challenge cannot sign in. Five incorrect entries block both sending and verifying for 15 minutes, including across resends. A database transaction consumes the challenge together with account creation. Only active customers with a previously verified number can use mobile login on an existing account. If an email account holds an unverified number, use email login until account linking is implemented.
 
-The restricted demo inbox reader, frontend integration, guest cart transfer and account linking are separate tasks.
+Connected mobile mode uses GET /api/v1/demo/inbox on loopback with an allowed browser origin and a signed, short-lived inbox cookie. Set DEMO_SMS_ENABLED only for isolated testing with dummy data. Anyone able to request a new demo SMS can see their own requested code for that number. This is unsuitable for real authentication.
+
+PATCH /api/v1/customer/profile saves the signed-in customer's name. GET /api/v1/auth/customer-session returns the current customer or null on page load. Guest cart transfer and account linking remain separate tasks.

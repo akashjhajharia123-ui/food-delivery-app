@@ -50,6 +50,7 @@ services:
     environment:
       MONGO_URL: mongodb://${MONGO_ROOT_USERNAME:-foodapp}:${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}@mongo:27017/?replicaSet=rs0&authSource=admin
       DB_NAME: ${DB_NAME:-food_delivery}
+      DEMO_SMS_ENABLED: ${DEMO_SMS_ENABLED:-false}
       OTP_SECRET: ${OTP_SECRET:-}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-10080}

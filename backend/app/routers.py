@@ -138,6 +138,34 @@ async def logout(response: Response, user: dict = Depends(current_user)):
     return {"ok": True}
 
 
+@router.get("/auth/customer-session")
+async def customer_session(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        user = await current_user(request.cookies.get("access_token"))
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+        return {"user": None}
+    return {"user": public_user(user) if user["role"] == "customer" else None}
+
+
+@customer.patch("/profile")
+async def save_name(payload: dict, user: dict = Depends(current_user)):
+    name = payload.get("name")
+    name = name.strip() if isinstance(name, str) else ""
+    if not (1 <= len(name) <= 60 and name[0].isalpha()
+            and all(c.isalpha() or c in " .'-" for c in name)):
+        raise HTTPException(422, "Enter a valid name.")
+    updated = await get_db().users.find_one_and_update(
+        {"_id": user["_id"], "status": "active", "role": "customer"},
+        {"$set": {"name": name.strip(), "updated_at": utcnow()}},
+        return_document=ReturnDocument.AFTER)
+    if not updated:
+        raise HTTPException(403, "Account unavailable.")
+    return {"user": public_user(updated)}
+
+
 @router.get("/auth/me")
 async def me(user: dict = Depends(current_user)):
     return {"user": public_user(user)}

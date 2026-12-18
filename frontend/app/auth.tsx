@@ -95,7 +95,7 @@ export function Welcome({ go, initial }: { go: Go; initial?: string }) {
     setBusy(true);
     const res = await api.requestOtp('+91' + digits);
     setBusy(false);
-    if (res.ok || res.error_code === 'OTP_COOLDOWN') go({ name: 'otp', phone: digits });
+    if (res.ok) go({ name: 'otp', phone: digits });
     else setError(res);
   }
 
@@ -149,13 +149,16 @@ export function OtpStep({ go, phone, onSignedIn }: { go: Go; phone: string; onSi
     }
     setError(res);
     setCode('');
-    if (res.error_code === 'OTP_VERIFY_BLOCKED') setLockedUntil(Date.now() + (res.retry_after ?? 900) * 1000);
+    if (['OTP_VERIFY_BLOCKED', 'OTP_VERIFICATION_BLOCKED'].includes(res.error_code)) setLockedUntil(Date.now() + (res.retry_after ?? 900) * 1000);
     else input.current?.focus();
   }
 
   async function resend() {
+    if (busy) return;
+    setBusy(true);
     setError(null);
     const res = await api.requestOtp('+91' + phone);
+    setBusy(false);
     if (res.ok) setResendAt(Date.now() + res.data.resend_after * 1000);
     else {
       setError(res);
