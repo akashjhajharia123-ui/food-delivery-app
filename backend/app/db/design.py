@@ -41,9 +41,9 @@ BILL = obj("total_paise items_paise", total_paise=MONEY, items_paise=MONEY, pack
 PARTNER = obj("online", online=BOOL, vehicle=obj("type number",type=NAME,number=NAME), documents_file_ids=IDS,
               last_location=POINT, rejection_reason=STR, cash_in_hand_paise=MONEY)
 SHAPES = {
-    "users": obj("name email password_hash role status", name=NAME, email=NAME, password_hash=NAME,
+    "users": obj("role status", name=NAME, email=NAME, password_hash=NAME,
                  role=enum("customer","partner","admin"), status=enum("active","pending","rejected","blocked"),
-                 phone=kind(["string","null"]), addresses=array(ADDRESS,maxItems=10), favourite_meal_ids=IDS,
+                 phone=kind(["string","null"]), phone_verified_at=DATE, addresses=array(ADDRESS,maxItems=10), favourite_meal_ids=IDS,
                  recent_searches=array(obj("q at",q=NAME,at=DATE),maxItems=5), wallet_balance_paise=MONEY,
                  admin_login_otp=obj("code_hash expires_at attempts", code_hash=NAME, expires_at=DATE, attempts=MONEY),
                  partner=PARTNER, token_version=MONEY, failed_logins=MONEY, locked_until=kind(["date","null"]), block_reason=STR),
@@ -86,6 +86,19 @@ SHAPES["orders"]["properties"].update(food_review=rating, partner_review=rating)
 SHAPES["complaints"]["properties"]["decision"] = obj(
     "action by at", action=enum("refund","reject","replacement"), refund_paise=MONEY, by=ID, at=DATE, note=STR)
 SHAPES["notifications"]["properties"].update(alert_status=enum("open","handled"), cash_entry_id=ID)
+# Only customers may register without email credentials.
+SHAPES["users"]["allOf"] = [
+    {"oneOf": [
+        {"required": ["name", "email", "password_hash"]},
+        {"required": ["phone", "phone_verified_at"],
+         "properties": {"role": enum("customer"), "phone": NAME},
+         "not": {"anyOf": [{"required": ["email"]}, {"required": ["password_hash"]}]}},
+    ]},
+    {"anyOf": [
+        {"not": {"required": ["phone_verified_at"]}},
+        {"required": ["phone"], "properties": {"phone": NAME}},
+    ]},
+]
 SHAPES["users"]["oneOf"] = [
     {"properties": {"role": enum("admin")}},
     {"properties": {"role": enum("customer", "partner")}, "not": {"required": ["admin_login_otp"]}},

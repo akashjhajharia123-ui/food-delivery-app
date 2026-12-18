@@ -350,6 +350,8 @@ async def calculate_bill(user: dict, payload: OrderInput):
 
 @router.post("/customer/orders", status_code=201)
 async def place_order(payload: OrderInput, user: dict = Depends(require_role("customer"))):
+    if not (user.get("name") or "").strip():
+        raise HTTPException(422, "Enter your name before placing an order.")
     db = get_db(); billdata = await calculate_bill(user, payload); now = utcnow()
     if payload.address_id:
         address = next((a for a in user.get("addresses", []) if str(a.get("_id")) == payload.address_id), None)

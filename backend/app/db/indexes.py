@@ -15,7 +15,11 @@ VALIDATORS = {name: {"$jsonSchema": shape} for name, shape in SHAPES.items()}
 RETIRED = ("restaurants", "deals", "coupons", "coupon_uses", "zones", "password_resets", "combos", "reviews", "refund_requests", "alerts")
 
 INDEXES = {
-    "users": [([("email", ASCENDING)], {"unique": True}), ([ ("role", ASCENDING), ("status", ASCENDING)], {}), ([ ("partner.last_location", GEOSPHERE)], {"sparse": True})],
+    "users": [
+        ([(field, ASCENDING)], {"name": f"unique_{field}_when_present", "unique": True,
+                                "partialFilterExpression": {field: {"$type": "string"}}})
+        for field in ("email", "phone")
+    ] + [([ ("role", ASCENDING), ("status", ASCENDING)], {}), ([ ("partner.last_location", GEOSPHERE)], {"sparse": True})],
     "menu_items": [([ ("category_ids", ASCENDING)], {}), ([ ("name", TEXT), ("description", TEXT)], {})],
     "cuisines": [([("name", ASCENDING)], {"unique": True})],
     "categories": [([("name", ASCENDING)], {"unique": True})],
@@ -50,6 +54,11 @@ async def ensure_collection(database, name: str) -> None:
         await database.command({"collMod": name, "validator": VALIDATORS[name], "validationLevel": "strict", "validationAction": "error"})
     for keys, options in INDEXES.get(name, []):
         await database[name].create_index(keys, **options)
+    if name == "users":
+        # Replace the old constraint only after the new unique indexes exist.
+        old = (await database[name].index_information()).get("email_1", {})
+        if old.get("unique") and old.get("key") == [("email", 1)]:
+            await database[name].drop_index("email_1")
 
 
 async def setup() -> None:
