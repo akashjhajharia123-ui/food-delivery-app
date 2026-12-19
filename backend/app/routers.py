@@ -614,6 +614,9 @@ async def admin_orders(status: str | None = None):
 
 @admin.post("/orders/{order_id}/{action}")
 async def admin_order_action(order_id: str, action: str, payload: StatusInput = Body(default=StatusInput()), user: dict = Depends(require_role("admin"))):
+    if action == "cancel":
+        from app.admin_operations import cancel_order
+        return await cancel_order(order_id, payload.reason, user)
     db = get_db(); oid_value = oid(order_id); order = await db.orders.find_one({"_id": oid_value})
     allowed = {"accept": ("placed", "accepted"), "preparing": ("accepted", "preparing"), "ready": ("preparing", "ready"), "cancel": ("placed", "cancelled")}
     if action not in allowed: raise HTTPException(404, "Unknown order action")
@@ -638,34 +641,17 @@ async def admin_users(role: str | None = None):
 
 @admin.post("/users/{user_id}/{action}")
 async def admin_user_action(user_id: str, action: str, payload: dict = Body(default={}), user: dict = Depends(require_role("admin"))):
-    if action not in {"approve", "block", "unblock"}: raise HTTPException(404, "Unknown action")
-    target_id = oid(user_id); target = await get_db().users.find_one({"_id": target_id})
-    if not target: raise HTTPException(404, "User not found")
-    if action == "approve" and target["role"] == "partner": values = {"status": "active"}
-    elif action == "block": values = {"status": "blocked", "block_reason": str(payload.get("reason", ""))[:300], "token_version": target.get("token_version", 0) + 1}
-    elif action == "unblock": values = {"status": "active", "block_reason": None, "failed_logins": 0, "token_version": target.get("token_version", 0) + 1}
-    else: raise HTTPException(409, "Only delivery partners require approval")
-    await get_db().users.update_one({"_id": target_id}, {"$set": {**values, "updated_at": utcnow()}})
-    await record_audit(user, f"users.{action}", "users", target_id, before={"status": target["status"]}, after=values)
-    return {"status": values["status"]}
-
+    from app.admin_operations import account_decision
+    return await account_decision(user_id, action, payload.get("reason"), user)
 
 @admin.post("/wallet/adjust")
 async def wallet_adjust(payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
-    target_id = oid(str(payload.get("user_id", ""))); amount = int(payload.get("amount_paise", 0)); reason = str(payload.get("reason", "")).strip()
-    if amount == 0 or not reason: raise HTTPException(422, "A non-zero amount and reason are required")
-    db = get_db(); target = await db.users.find_one({"_id": target_id})
-    if not target: raise HTTPException(404, "User not found")
-    after = target.get("wallet_balance_paise", 0) + amount
-    if after < 0: raise HTTPException(409, "Adjustment would make the balance negative")
-    key = f"admin:{user['_id']}:{secrets.token_urlsafe(12)}"
-    async with mongo.client.start_session() as session:
-        async with await session.start_transaction():
-            await db.users.update_one({"_id": target_id, "wallet_balance_paise": target.get("wallet_balance_paise", 0)}, {"$set": {"wallet_balance_paise": after, "updated_at": utcnow()}}, session=session)
-            await db.wallet_transactions.insert_one(new_doc(user_id=target_id, type="credit" if amount > 0 else "debit", amount_paise=abs(amount), reason="admin_adjust", by_admin_id=user["_id"], balance_after_paise=after, idempotency_key=key, note=reason), session=session)
-    await record_audit(user, "wallet.adjust", "users", target_id, before={"balance_paise": target.get("wallet_balance_paise", 0)}, after={"balance_paise": after, "reason": reason})
-    return {"balance_paise": after}
-
+    from app.admin_operations import WalletInput, adjust_wallet
+    try:
+        request = WalletInput.model_validate(payload)
+    except ValueError:
+        raise HTTPException(422, "Wallet amount, user, reason and a unique retry key are required.")
+    return await adjust_wallet(request, user)
 
 @admin.get("/cash")
 async def admin_cash():
@@ -730,6 +716,13 @@ async def customer_complaints(user: dict = Depends(require_role("customer"))):
 
 @admin.post("/complaints/{complaint_id}/decide")
 async def decide_complaint(complaint_id: str, payload: DecisionInput, user: dict = Depends(require_role("admin"))):
+    if payload.action == "refund":
+        from app.admin_operations import RefundInput, refund_complaint
+        try:
+            request = RefundInput(amount_paise=payload.refund_paise, reason=payload.note)
+        except ValueError:
+            raise HTTPException(422, "A positive amount and refund reason are required.")
+        return await refund_complaint(complaint_id, request, user)
     db = get_db(); cid = oid(complaint_id); complaint = await db.complaints.find_one({"_id": cid, "status": "open"})
     if not complaint: raise HTTPException(404, "Open complaint not found")
     action = payload.action; now = utcnow()

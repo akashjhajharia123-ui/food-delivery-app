@@ -8,6 +8,9 @@ from app.core.config import settings
 from app.core.responses import install_error_handlers
 from app.db import mongo
 from app.routers import router
+from app.admin_portal import portal
+from app.admin_operations import ops
+from app.admin_media import media
 
 
 @asynccontextmanager
@@ -29,3 +32,6 @@ app.add_middleware(
 )
 install_error_handlers(app)
 app.include_router(router, prefix="/api/v1")
+app.include_router(portal, prefix="/api/v1")
+app.include_router(ops, prefix="/api/v1")
+app.include_router(media, prefix="/api/v1")
