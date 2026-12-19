@@ -63,3 +63,7 @@ This first feature samples coordinates at specific actions. It does not constant
 The shared checkout does not yet supply a safe delivery area or a reliable earnings quote. Agree on area, distance, rates and quote timing with Akash and Rahul before enabling those fields and additional sort modes. The shared seed still uses ₹25 and ₹6/km. The agreed partner plan uses ₹30, ₹5/km and a ₹10 peak bonus. No rates were changed.
 
 Registration, mobile login, pending access, document-level approval, pickup, navigation, on-demand OTP, private delivery proof, financial settlement, support and notifications are follow-up work. The old pickup and delivery endpoints still have the earlier OTP, GPS and photo behavior. The new interface does not call them. No shared schema, customer or admin code was changed.
+
+## Register a pending partner
+
+In the local FastAPI docs, use POST /api/v1/auth/register with name, email, a test password of at least 10 characters, and role partner. Expect HTTP 201, pending status and online false. Incomplete vehicle data is omitted because the validator requires type and number whenever vehicle is present. The account has no approval or delivery privileges. Duplicate email returns 409. The admin approval rules for vehicle details still need team coordination.

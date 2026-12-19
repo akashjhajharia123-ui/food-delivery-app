@@ -86,7 +86,7 @@ async def register(payload: RegisterRequest):
                    role=payload.role, status=status, token_version=0, failed_logins=0, wallet_balance_paise=0,
                    addresses=[], recent_searches=[], veg_mode=False)
     if payload.role == "partner":
-        user["partner"] = {"vehicle": {}, "documents_file_ids": [], "online": False, "cash_in_hand_paise": 0}
+        user["partner"] = {"documents_file_ids": [], "online": False, "cash_in_hand_paise": 0}
     inserted = await db.users.insert_one(user)
     user["_id"] = inserted.inserted_id
     return {"user": public_user(user), "message": "Partner accounts need admin approval." if status == "pending" else "Account created."}
