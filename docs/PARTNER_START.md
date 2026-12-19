@@ -56,7 +56,7 @@ Stop any other app on the same ports before starting this test. The browser test
 
 ## Checks and limits
 
-On Linux with Python 3.12, MongoDB 7.0.48, Node 24 and headless Chromium, 28 backend tests passed. The Next.js build, TypeScript check and browser journey passed. Browser tests cover a simulated location, order acceptance, pausing, offline display, release, sign-out, theme persistence and width checks at 320, 390 and 1024 pixels. Windows setup commands have not been run here.
+On Linux with Python 3.12, MongoDB 7.0.48, Node 24 and headless Chromium, 29 backend tests passed. The Next.js build, TypeScript check and browser journey passed. Browser tests cover a simulated location, order acceptance, pausing, offline display, release, sign-out, theme persistence and width checks at 320, 390 and 1024 pixels. Windows setup commands have not been run here.
 
 This first feature samples coordinates at specific actions. It does not constantly track GPS or prove that a submitted location is genuine. The backend uses the last shared location until cleared. If the tab is closed, a location may remain saved. On network loss, the open page retains its current summary in memory. Reloading offline is outside this milestone.
 
@@ -67,3 +67,29 @@ Registration, mobile login, pending access, document-level approval, pickup, nav
 ## Register a pending partner
 
 In the local FastAPI docs, use POST /api/v1/auth/register with name, email, a test password of at least 10 characters, and role partner. Expect HTTP 201, pending status and online false. Incomplete vehicle data is omitted because the validator requires type and number whenever vehicle is present. The account has no approval or delivery privileges. Duplicate email returns 409. The admin approval rules for vehicle details still need team coordination.
+
+## Next session
+
+**Checkpoint on 19 December 2026.** Branch `feature/partner-registration` builds on `780dbef`, which includes the merged admin portal. Commit `4ba3011` added the partner dashboard, availability and order reservations. Commit `d92c254` fixed registration by omitting incomplete vehicle data. The Windows walkthrough used a local API on 8002 and MongoDB on host port 27018. Swagger returned HTTP 201 for a fictional partner. The new pending record was visible in Compass. No credentials or local overrides belong in Git.
+
+**First task for Kanishk.** Review the registration form and document submission plan with Rahul and Akash. Keep the pending test account. Do not manually activate it. Once the team agrees on the fields and permissions, build a resumable registration form and verify that a pending partner can see their review status but cannot claim work.
+
+| Owner | Decisions to settle before integration |
+| --- | --- |
+| Rahul and Kanishk | The admin approval check requires vehicle type and number. The partner design asks only whether a vehicle is available. Agree how to determine licence requirements, review individual documents, record rejection reasons and support replacements. |
+| Akash and Kanishk | Agree on verified phone and email linking, permissions for pending accounts, the safe delivery area shown before claiming, and how the recipient receives the delivery code. |
+| All three | Agree on a single active assignment, distance and pay quotes, on-demand delivery codes, private proof access and the effect of unconfirmed deposits on COD eligibility. |
+
+### Current boundaries
+
+- **Implemented** — email login for approved partners, availability, current-day totals, safe order previews, COD limit checks, one active assignment, first successful claim, and release with an audit reason. No separate user or order collections.
+- **Handover planned** — send the code on request at the door. No delivery GPS radius or timer. Three resends with a 30-second gap, a fresh code per resend and admin help after five failed attempts. Use live camera proof and swipe confirmation for cash. Existing pickup and delivery routes still follow earlier rules.
+- **Money planned** — use the agreed rate once shared pricing is settled, preserve the accepted quote and avoid duplicate cash and earnings records. Pending deposits should reduce outstanding cash only after admin confirmation. Payouts are simulated weekly.
+- **Later screens** — directions links, active-order calling, rolling seven-day partner history, notifications, general support, issue reporting, account requests and average rating. Keep historical records in the shared database.
+
+### Review checklist
+
+1. Run the backend tests against an isolated replica set, then the partner browser test using the disposable fixture above.
+2. Confirm two riders cannot claim one order and one rider cannot claim two. Test an order at the cash limit, one above it and a prepaid order.
+3. Verify no recipient details appear before acceptance and release reasons stay in the audit log.
+4. Confirm pending registration works without vehicle fields and does not grant access to delivery work.
