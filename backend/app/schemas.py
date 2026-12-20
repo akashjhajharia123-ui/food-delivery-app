@@ -25,6 +25,11 @@ class CartItemInput(BaseModel):
     note: str | None = Field(default=None, max_length=200)
 
 
+class CartQtyInput(BaseModel):
+    menu_item_id: str
+    qty: int = Field(ge=0, le=50)  # 0 removes the line
+
+
 class OrderInput(BaseModel):
     address_id: str | None = None
     address: dict | None = None

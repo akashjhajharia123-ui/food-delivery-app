@@ -90,3 +90,5 @@
 .shop .sheet-add{flex:1;justify-content:center;background:var(--saffron);color:white;font-size:16px}
 @keyframes sheet-up{from{transform:translateY(100%)}to{transform:none}}
 @media(prefers-reduced-motion:reduce){.meal-sheet{animation:none}}
+.basket .line-end{display:flex;flex-direction:row;align-items:center;gap:10px}
+.basket .qty button{padding:6px}

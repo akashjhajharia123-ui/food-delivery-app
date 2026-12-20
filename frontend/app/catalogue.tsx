@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Search, ShoppingBag, Utensils, X } from 'lucide-react';
+import { ArrowRight, Check, Minus, Plus, Search, ShoppingBag, Utensils, X } from 'lucide-react';
 import { Brand } from './brand';
 import { catalogue, unitPrice, type CartLine, type Dish, type User } from './lib/api';
 import { MealSheet } from './meal-sheet';
@@ -72,6 +72,12 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
   const extras = (l:CartLine) => [...Object.values(l.choices ?? {}), ...(l.add_ons ?? [])].join(', ');
   const artOf = (m:Dish) => 'art-'+(categories.find(c=>m.category_ids.includes(c._id))?.name || '');
   const customizable = (m:Dish) => !!(m.option_groups?.length || m.add_ons?.length);
+  async function editLine(index:number, qty:number) {
+    setBusy(true); setCartError('');
+    const res = await catalogue.edit(index, items[index].menu_item_id, qty);
+    if (res.ok) setItems(res.data.items); else setCartError(res.message);
+    setBusy(false);
+  }
   async function addLine(line:CartLine) {
     const res = await catalogue.add(line);
     if (!res.ok) return res.message;
@@ -134,7 +140,11 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
       {!count && <p>Your cart is empty.</p>}
       {lines.map(l=><div key={l.key}><span>{l.line.qty} × {l.dish?.name || 'Unavailable meal'}
           {extras(l.line) && <small>{extras(l.line)}</small>}{l.line.note && <small>“{l.line.note}”</small>}</span>
-        {l.dish && <strong>{money(lineTotal(l))}</strong>}</div>)}
+        <span className="line-end"><span className="qty" role="group" aria-label={'Quantity of '+(l.dish?.name || 'meal')}>
+          <button aria-label={l.line.qty>1?'One less':'Remove'} disabled={busy} onClick={()=>editLine(l.key,l.line.qty-1)}><Minus size={14}/></button>
+          <span>{l.line.qty}</span>
+          <button aria-label="One more" disabled={busy || l.line.qty>=50} onClick={()=>editLine(l.key,l.line.qty+1)}><Plus size={14}/></button>
+        </span>{l.dish && <strong>{money(lineTotal(l))}</strong>}</span></div>)}
       {!!count && <>
         {lines.every(l=>l.dish) && <div><strong>Meal subtotal</strong><strong>{money(lines.reduce((n,l)=>n+lineTotal(l),0))}</strong></div>}
         <button className="link" disabled={busy} onClick={()=>update()}>Clear cart</button></>}

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 import jwt
 from bson import ObjectId
-from fastapi import APIRouter, Body, Cookie, Depends, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Body, Cookie, Depends, File, HTTPException, Path, Query, Request, Response, UploadFile
 from gridfs import AsyncGridFSBucket
 from pymongo import ReturnDocument
 
@@ -24,7 +24,7 @@ from app.core.security import create_token, hash_password, verify_password
 from app.core.serialization import document
 from app.db import mongo
 from app.db.mongo import get_db
-from app.schemas import CartItemInput, DecisionInput, DeliveryInput, LoginRequest, OrderInput, RegisterRequest, StatusInput
+from app.schemas import CartItemInput, CartQtyInput, DecisionInput, DeliveryInput, LoginRequest, OrderInput, RegisterRequest, StatusInput
 
 router = APIRouter(route_class=EnvelopeRoute)
 # Browsing is public so guests can look at meals without an account.
@@ -223,6 +223,11 @@ async def list_meals(category: str | None = None):
     return document(await get_db().menu_items.find(query).sort("name", 1).to_list(None))
 
 
+async def combo_parts_available(db, combo: dict) -> bool:
+    ids = combo.get("item_ids", [])
+    return await db.menu_items.count_documents({"_id": {"$in": ids}, "in_stock": True, "deleted": {"$ne": True}}) == len(set(ids))
+
+
 @browse.get("/meals/{meal_id}")
 async def meal_details(meal_id: str):
     # Full details for one meal: options, add-ons and, for a combo, the meals inside it.
@@ -234,6 +239,7 @@ async def meal_details(meal_id: str):
         parts = await db.menu_items.find({"_id": {"$in": meal.get("item_ids", [])}},
                                          {"name": 1, "food_type": 1, "restaurant_name": 1}).to_list(20)
         meal["combo_meals"] = parts
+        meal["in_stock"] = meal.get("in_stock", False) and await combo_parts_available(db, meal)
     return document(meal)
 
 
@@ -272,7 +278,7 @@ async def get_cart(response: Response, guest_id: str | None = Cookie(default=Non
     else:
         owner = {"user_id": user["_id"]}
     cart = await get_db().carts.find_one(owner)
-    return document(cart) if cart else {"items": [], "restaurant_name": None}
+    return document(cart) if cart else {"items": []}
 
 
 @router.get("/customer/cart/current")
@@ -290,7 +296,7 @@ async def cart_current(response: Response, guest_id: str | None = Cookie(default
         guest_id = guest_id or str(uuid.uuid4())
         response.set_cookie("guest_id", guest_id, httponly=True, secure=settings.cookie_secure, samesite="lax", max_age=604800, path="/")
         cart = await get_db().carts.find_one({"guest_id": guest_id})
-    return document(cart) if cart else {"items": [], "restaurant_name": None}
+    return document(cart) if cart else {"items": []}
 
 
 def check_customization(item: dict, choices: dict[str, str], add_ons: list[str]) -> int:
@@ -320,29 +326,65 @@ def check_customization(item: dict, choices: dict[str, str], add_ons: list[str])
     return price
 
 
-@router.post("/customer/cart/items")
-async def add_cart_item(payload: CartItemInput, response: Response, guest_id: str | None = Cookie(default=None), access_token: str | None = Cookie(default=None)):
-    db = get_db(); user = None
+async def cart_writer(response: Response, guest_id: str | None, access_token: str | None) -> dict:
+    """The cart a write goes to: the signed-in customer's, or the guest's (creating the guest cookie if needed)."""
     if access_token:
         try:
             claim = jwt.decode(access_token, settings.jwt_secret, algorithms=["HS256"])
-            user = await db.users.find_one({"_id": ObjectId(claim["sub"]), "role": "customer", "status": "active", "token_version": claim.get("token_version")})
-        except Exception: user = None
-    if user: owner = {"user_id": user["_id"]}
-    else:
-        guest_id = guest_id or str(uuid.uuid4())
-        response.set_cookie("guest_id", guest_id, httponly=True, secure=settings.cookie_secure, samesite="lax", max_age=604800, path="/")
-        owner = {"guest_id": guest_id}
+            user = await get_db().users.find_one({"_id": ObjectId(claim["sub"]), "role": "customer", "status": "active",
+                                                   "token_version": claim.get("token_version")})
+            if user:
+                return {"user_id": user["_id"]}
+        except Exception:
+            pass
+    guest_id = guest_id or str(uuid.uuid4())
+    response.set_cookie("guest_id", guest_id, httponly=True, secure=settings.cookie_secure, samesite="lax", max_age=604800, path="/")
+    return {"guest_id": guest_id}
+
+
+@router.post("/customer/cart/items")
+async def add_cart_item(payload: CartItemInput, response: Response, guest_id: str | None = Cookie(default=None), access_token: str | None = Cookie(default=None)):
+    db = get_db()
+    owner = await cart_writer(response, guest_id, access_token)
     item_id = oid(payload.menu_item_id)
     item = await db.menu_items.find_one({"_id": item_id, "in_stock": True, "deleted": {"$ne": True}})
-    if not item: raise HTTPException(404, "Dish is unavailable")
+    if not item or (item.get("item_type") == "combo" and not await combo_parts_available(db, item)):
+        raise HTTPException(404, "Dish is unavailable")
     unit_price = check_customization(item, payload.choices, payload.add_ons)
-    entry = {"menu_item_id": item_id, "qty": payload.qty, "choices": payload.choices,
-             "add_ons": payload.add_ons, "note": payload.note or ""}
-    cart = await db.carts.find_one_and_update(owner, {
-        "$push": {"items": entry}, "$set": {"updated_at": utcnow()},
-        "$setOnInsert": {"created_at": utcnow()}}, upsert=True, return_document=ReturnDocument.AFTER)
+    # Store choices in a fixed order so the same customization always looks the same.
+    line = {"menu_item_id": item_id, "choices": dict(sorted(payload.choices.items())),
+            "add_ons": sorted(payload.add_ons), "note": (payload.note or "").strip()}
+    now = utcnow()
+    # Same meal with the same choices: raise the quantity of the existing line in one atomic step.
+    cart = await db.carts.find_one_and_update(
+        {**owner, "items": {"$elemMatch": {**line, "qty": {"$lte": 50 - payload.qty}}}},
+        {"$inc": {"items.$.qty": payload.qty}, "$set": {"updated_at": now}}, return_document=ReturnDocument.AFTER)
+    if not cart:
+        if await db.carts.count_documents({**owner, "items": {"$elemMatch": line}}):
+            raise HTTPException(422, "You can add up to 50 of the same meal")
+        cart = await db.carts.find_one_and_update(owner, {
+            "$push": {"items": {**line, "qty": payload.qty}}, "$set": {"updated_at": now},
+            "$setOnInsert": {"created_at": now}}, upsert=True, return_document=ReturnDocument.AFTER)
     return {"ok": True, "unit_price_paise": unit_price, "items": document(cart["items"])}
+
+
+@router.patch("/customer/cart/items/{index}")
+async def edit_cart_line(payload: CartQtyInput, response: Response, index: int = Path(ge=0, le=99),
+                         guest_id: str | None = Cookie(default=None), access_token: str | None = Cookie(default=None)):
+    # The meal id must match too, so a stale screen cannot change the wrong line.
+    db = get_db()
+    owner = await cart_writer(response, guest_id, access_token)
+    target = {**owner, f"items.{index}.menu_item_id": oid(payload.menu_item_id)}
+    if payload.qty:
+        change = {"$set": {f"items.{index}.qty": payload.qty, "updated_at": utcnow()}}
+    else:
+        rest = {"$slice": ["$items", index + 1, {"$max": [1, {"$size": "$items"}]}]}
+        change = [{"$set": {"items": {"$concatArrays": [{"$slice": ["$items", index]}, rest]} if index else rest,
+                            "updated_at": utcnow()}}]
+    cart = await db.carts.find_one_and_update(target, change, return_document=ReturnDocument.AFTER)
+    if not cart:
+        raise HTTPException(404, "Cart line not found")
+    return {"ok": True, "items": document(cart["items"])}
 
 
 @router.delete("/customer/cart")

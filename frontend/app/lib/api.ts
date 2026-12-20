@@ -123,5 +123,6 @@ export const catalogue = {
   meal: (id: string) => call<Dish>('GET', '/customer/meals/' + encodeURIComponent(id)),
   cart: () => call<Cart>('GET', '/customer/cart/current'),
   add: (line: CartLine) => call<Cart>('POST', '/customer/cart/items', line),
+  edit: (index: number, menu_item_id: string, qty: number) => call<Cart>('PATCH', '/customer/cart/items/' + index, { menu_item_id, qty }),
   clear: () => call('DELETE', '/customer/cart'),
 };
