@@ -112,7 +112,7 @@ docker compose exec -e DEMO_SMS_ENABLED=false api pytest -q
 
 The tests cover: meal details, bad and missing ids, combos, a valid customisation priced by the server, every kind of invalid customisation (and that nothing was saved), the sample pizza priced at ₹249 + ₹120 + ₹99 + ₹30 = ₹498, merging identical lines, different choices staying separate, the 50 limit, changing and removing lines, a wrong meal id for a line, and a combo with a sold-out meal inside.
 
-Frontend: `npm run typecheck`, then by hand in Chrome at http://127.0.0.1:3000 as a guest. The Claude app's built-in browser panel can't reach the API on port 8001, so use Chrome or Safari.
+Frontend: `npm run typecheck`, then the browser test (needs the app on :3000 and the backend running with sample meals): `node --test tests/meal-details.test.mjs`. It picks Medium + Cheese burst + Olives × 2, checks the button says ₹996, adds it, checks the cart line and note, uses − and Remove, and checks that Gulab Jamun shows Sold out, at phone and desktop widths. You can also check by hand in Chrome at http://127.0.0.1:3000 as a guest. The Claude app's built-in browser panel can't reach the API on port 8001, so use Chrome or Safari.
 
 ## 8. Known limits and next decisions
 

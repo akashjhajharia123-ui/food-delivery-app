@@ -25,6 +25,8 @@ Bitezy has several ways to sign in: mobile OTP, email and password, the email ve
 
 Instead, `merge_guest_cart()` in `backend/app/routers.py` runs whenever a **signed-in customer's** cart is read (`GET /customer/cart/current`) or changed (add, edit) while the browser still has a `guest_id` cookie. After signing in, the app loads the cart straight away, so in practice the merge happens immediately, whichever way the customer signed in. No frontend change was needed.
 
+**Email login** (`POST /auth/login`) already had an older merge from the first backend draft. It simply joined the two lists, so 1 Large + 2 Large became two separate Large lines, and it wasn't all-or-nothing. It now calls the same `merge_guest_cart()`. That's the only line changed in the login route.
+
 ## 3. How it works
 
 ```
