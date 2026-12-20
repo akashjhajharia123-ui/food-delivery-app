@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from app.core.config import settings
+from app.core.demo import demo_allowed, now_utc
+from app.email_auth import email_messages
 from app.core.deps import public_user
 from app.core.security import create_token
 from app.core.responses import ApiError, error_body, ok
@@ -20,11 +22,6 @@ from app.db.mongo import get_db
 otp_router = APIRouter()
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
-
-
-def now_utc():
-    # Mongo returns naive UTC datetimes with millisecond precision.
-    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def digest(*parts):
@@ -159,17 +156,12 @@ async def request_otp(request: Request, payload: dict, idempotency_key: str | No
     return response
 
 
-def demo_allowed(request):
-    return (settings.demo_sms_enabled and request.url.hostname in {"127.0.0.1", "localhost"}
-            and request.headers.get("origin") in settings.cors_origin_list)
-
-
 @otp_router.get("/demo/inbox")
 async def demo_sms(request: Request):
     if not demo_allowed(request):
         raise ApiError(404, "NOT_FOUND", "Demo inbox unavailable.")
     key, _, signature = request.cookies.get("demo_sms", "").partition(".")
-    messages = []
+    messages = await email_messages(request)
     if key and hmac.compare_digest(signature.encode(), digest("inbox", key).encode()):
         db = get_db()
         active = await db.otp_codes.find_one({"verification_id": key, "expires_at": {"$gt": now_utc()}})

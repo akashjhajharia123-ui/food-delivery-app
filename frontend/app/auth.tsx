@@ -294,7 +294,7 @@ export function EmailStep({ go, tab, onSignedIn }: { go: Go; tab: 'signin' | 'cr
 export function CheckEmail({ email, go }: { email: string; go: Go }) {
   useFocusHeading();
   return <>
-    <Heading title="Check your inbox" text={<>We sent a verification link to <strong>{email}</strong>. Open it to finish creating your account.</>} />
+    <Heading title="Check your inbox" text={<>If <strong>{email}</strong> is new, open the link in Demo inbox. Already registered? Sign in or reset your password.</>} />
     <button className="action secondary" onClick={() => go({ name: 'email', tab: 'signin' })}>Back to sign in</button>
     <p className="demo-note">Demo: open the demo inbox below to find the link.</p>
   </>;

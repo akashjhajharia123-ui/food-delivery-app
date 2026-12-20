@@ -18,7 +18,7 @@ function About() {
         <button type="button" className="close" aria-label="Close" onClick={() => dialog.current?.close()}><X size={20} /></button>
       </div>
       <p>Sign in with mobile or email, or explore as a guest. Codes and links go to the demo inbox instead of your phone or email.</p>
-      <p>{liveMobile ? 'Mobile accounts are saved in local MongoDB. Use test numbers only. Email and meals are simulated.' : 'This browser remembers your mobile demo greeting for seven days or until you sign out.'} No real messages, payments or orders.</p>
+      <p>{liveMobile ? 'Mobile and email accounts are saved in local MongoDB. Use fictional details only. Meals are simulated.' : 'This browser remembers your mobile demo greeting for seven days or until you sign out.'} No real messages, payments or orders.</p>
     </dialog>
   </>;
 }

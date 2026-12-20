@@ -16,6 +16,7 @@ from gridfs import AsyncGridFSBucket
 from pymongo import ReturnDocument
 
 from app.core.config import settings
+from app.email_auth import register_customer, password_hash, signed_in, email_router
 from app.core.deps import current_user, public_user, require_role
 from app.core.responses import EnvelopeRoute
 from app.core.secure_fields import protect_text, reveal_text
@@ -75,7 +76,11 @@ def haversine_m(a: list[float], b: list[float]) -> float:
 
 
 @router.post("/auth/register", status_code=201)
-async def register(payload: RegisterRequest):
+async def register(payload: RegisterRequest, request: Request, response: Response):
+    if payload.role == "customer":
+        return await register_customer(payload, request, response)
+    if len(payload.password) < 10 or len(payload.password.encode()) > 72:
+        raise HTTPException(422, "Use at least 10 characters and at most 72 bytes.")
     db = get_db()
     email = str(payload.email).lower()
     if await db.users.find_one({"email": email}):
@@ -96,12 +101,12 @@ async def login(payload: LoginRequest, request: Request, response: Response):
     db = get_db()
     email = str(payload.email).lower()
     user = await db.users.find_one({"email": email})
-    if not user:
+    if not user or "deleted_at" in user or (payload.customer_only and user["role"] != "customer"):
         # Keep response and timing similar for unknown emails.
         hash_password("constant-time-placeholder-password")
         raise HTTPException(401, "Email or password is incorrect")
     now = utcnow()
-    if user.get("locked_until") and user["locked_until"] > now:
+    if user.get("locked_until") and user["locked_until"].replace(tzinfo=timezone.utc) > now:
         raise HTTPException(423, "Too many attempts. Try again in 15 minutes.")
     if not verify_password(payload.password, user["password_hash"]):
         fails = user.get("failed_logins", 0) + 1
@@ -110,6 +115,8 @@ async def login(payload: LoginRequest, request: Request, response: Response):
             changes.update({"failed_logins": 0, "locked_until": now + timedelta(minutes=15)})
         await db.users.update_one({"_id": user["_id"]}, {"$set": changes})
         raise HTTPException(401, "Email or password is incorrect")
+    if user.get("email_verification"):
+        raise HTTPException(403, "Verify your email first. Register again if the link expired.")
     if user.get("status") != "active":
         raise HTTPException(403, "This account is pending approval or blocked")
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"failed_logins": 0, "locked_until": None, "updated_at": now}})
@@ -171,41 +178,22 @@ async def me(user: dict = Depends(current_user)):
     return {"user": public_user(user)}
 
 
-@router.post("/auth/forgot-password")
-async def forgot_password(payload: dict = Body(...)):
-    email = str(payload.get("email", "")).strip().lower()
-    user = await get_db().users.find_one({"email": email, "status": "active"})
-    # Always return the same response to avoid revealing whether an email is registered.
-    if user:
-        token = secrets.token_urlsafe(32)
-        await get_db().users.update_one({"_id": user["_id"]}, {"$set": {"password_reset": {
-            "token_hash": hashlib.sha256(token.encode()).hexdigest(), "expires_at": utcnow() + timedelta(minutes=15)}}})
-        await write_fake_message("email", email, "Password reset", f"Use this one-time reset token within 15 minutes: {token}")
-    return {"message": "If the account exists, a reset link is in the fake inbox."}
-
-
-@router.post("/auth/reset-password")
-async def reset_password(payload: dict = Body(...)):
-    token = str(payload.get("token", ""))
-    password = str(payload.get("password", ""))
-    if len(password) < 10:
-        raise HTTPException(422, "Password must be at least 10 characters")
-    result = await get_db().users.update_one(
-        {"status": "active", "password_reset.token_hash": hashlib.sha256(token.encode()).hexdigest(),
-         "password_reset.expires_at": {"$gt": utcnow()}},
-        {"$set": {"password_hash": hash_password(password), "updated_at": utcnow()},
-         "$inc": {"token_version": 1}, "$unset": {"password_reset": ""}})
-    if not result.matched_count:
-        raise HTTPException(400, "Reset link is invalid or expired")
-    return {"ok": True}
-
-
 @router.post("/auth/change-password")
 async def change_password(payload: dict = Body(...), response: Response = None, user: dict = Depends(current_user)):
-    if not verify_password(str(payload.get("current_password", "")), user["password_hash"]):
+    if not user.get("password_hash") or not verify_password(str(payload.get("current_password", "")), user["password_hash"]):
         raise HTTPException(400, "Current password is incorrect")
     password = str(payload.get("new_password", ""))
-    if len(password) < 10:
+    if user["role"] == "customer":
+        hashed = await password_hash(password)
+        updated = await get_db().users.find_one_and_update(
+            {"_id": user["_id"], "password_hash": user["password_hash"], "status": "active"},
+            {"$set": {"password_hash": hashed, "updated_at": utcnow()},
+             "$inc": {"token_version": 1}, "$unset": {"password_reset": ""}},
+            return_document=ReturnDocument.AFTER)
+        if not updated:
+            raise HTTPException(409, "Sign in again.")
+        return signed_in(updated, response)
+    if len(password) < 10 or len(password.encode()) > 72:
         raise HTTPException(422, "Password must be at least 10 characters")
     await get_db().users.update_one({"_id": user["_id"]}, {"$set": {"password_hash": hash_password(password), "updated_at": utcnow()}, "$inc": {"token_version": 1}, "$unset": {"password_reset": ""}})
     if response:
@@ -821,7 +809,9 @@ async def customer_notifications(user: dict = Depends(require_role("customer")))
 
 @customer.get("/fake-inbox")
 async def customer_fake_inbox(user: dict = Depends(require_role("customer"))):
-    messages = await get_db().fake_outbox.find({"to": user["email"]}).sort("created_at", -1).limit(100).to_list(100)
+    if not user.get("email"):
+        return []
+    messages = await get_db().fake_outbox.find({"to": user["email"], "mailbox_hash": {"$exists": False}}).sort("created_at", -1).limit(100).to_list(100)
     for message in messages:
         if message.get("encrypted"): message["body"] = reveal_text(message["body"])
     return document(messages)
@@ -879,6 +869,7 @@ async def confirm_partner_deposit(entry_id: str, user: dict = Depends(require_ro
     return await confirm_deposit(entry_id, user)
 
 
+router.include_router(email_router)
 router.include_router(browse)
 router.include_router(customer)
 router.include_router(partner)

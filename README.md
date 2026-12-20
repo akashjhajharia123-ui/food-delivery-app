@@ -19,25 +19,28 @@ npm run build
 npm run start
 ```
 
-Open [the welcome screen](http://127.0.0.1:3000/). By default, the frontend runs on its own. Enable connected mobile login below to use FastAPI and MongoDB.
+Open [the welcome screen](http://127.0.0.1:3000/). By default, the frontend runs on its own. Enable connected customer login below to use FastAPI and MongoDB.
 
 - **Mobile** accepts a sample Indian phone number. Request a code and read it in the **Demo inbox**. New customers can save their name or choose **Skip for now**. Connected mode saves the name in MongoDB. The order API requires a name before accepting an order. The checkout screen is still pending.
 - **Email** lets you try registration, verification, login and password recovery with test data.
 - **Guest** opens a sample menu with three meals.
 
-### Connected mobile login
+### Connected customer login
 
-Use fictional phone numbers only. Anyone with access to the local demo can request a code for a test number. This does not verify ownership of a real phone. Keep the demo private and never enable this inbox on a public server.
+Use fictional emails and phone numbers only. Anyone who can use this demo can request a reset link for a demo customer. Anyone with access to the local demo can request a code for a test number. This does not verify ownership of a real phone. Keep the demo private and never enable this inbox on a public server.
 
 1. Follow the backend setup below. In the project .env set DEMO_SMS_ENABLED=true and supply a separate random OTP_SECRET. Recreate the API after configuration changes with `docker compose up -d --no-deps api`. Run `docker compose exec api python -m app.db.indexes` to apply the 18 collection definitions.
 2. Set NEXT_PUBLIC_MOBILE_API=true in frontend/.env.local and rebuild and restart the frontend. Use http://127.0.0.1:3000 so the browser and API use the same host. The default API is http://127.0.0.1:8001/api/v1.
 3. Request a code, open Demo inbox in that browser and enter the six digits. A signed browser cookie limits the inbox to the latest active request. The login session lasts seven days by default. Refreshing returns you to the sample menu. Sign out to end the browser session.
 
-Email login, password recovery and guest browsing remain simulated. For a browser-only walkthrough set NEXT_PUBLIC_MOBILE_API=false and rebuild.
+4. For email signup, choose Use email instead, then Create account. Open Demo inbox in the same browser to verify within 24 hours. Re-registering an unfinished account replaces the pending link. Existing active credentials stay unchanged. Passwords need at least eight characters, must fit in 72 UTF-8 bytes and cannot be on the demo common-password list.
+5. Forgot password issues a single-use customer reset link for 15 minutes. Only the newest link works. Resetting creates a new session and invalidates previous sessions. Email and SMS delivery are simulated. The two configuration flags above enable both customer login methods.
+
+Guest browsing still uses sample meals. For a browser-only walkthrough set NEXT_PUBLIC_MOBILE_API=false and rebuild.
 
 ### Check the frontend
 
-The 24 checks in `npm test` use the browser-only mode. Run them from frontend with Chrome installed and the browser-only server running. For connected checks, point a separate frontend build at a disposable test API using NEXT_PUBLIC_API_URL and enable the demo inbox. Set MOBILE_TEST_URL to that frontend URL and run `node --test tests/mobile-api.test.mjs`. This creates two test customers and checks name saving, skipping, session restoration, inbox isolation and sign-out.
+The 24 checks in `npm test` use the browser-only mode. Run them from frontend with Chrome installed and the browser-only server running. For connected checks, point a separate frontend build at a disposable test API using NEXT_PUBLIC_API_URL and enable the demo inbox. Set MOBILE_TEST_URL to that frontend URL and run `node --test tests/*-api.test.mjs`. This creates three test customers and checks email recovery, name saving, skipping, session restoration, inbox isolation and sign-out.
 
 ## Review the project
 
@@ -70,7 +73,7 @@ The team foundation combines the backend startup work and redesigned login scree
 - **Sample data.** `python -m app.db.seed` loads a pickup address, fees, 6 categories, 5 cuisines and 10 meals (one combo, one sold out). Safe to run many times.
 - **Tests.** Backend tests run against a separate `food_delivery_test` database.
 - **Mobile login.** The database supports phone-only customers. The [OTP request and verification endpoints](docs/request-otp.md) use MongoDB and issue a seven-day login cookie by default. Set a separate random OTP_SECRET of at least 32 characters in your local .env. The explorer shows all 18 collections using illustrative data.
-- **Still pending.** Email integration, guest cart transfer, account linking and checkout screens. Other backend routes are drafts, not run end to end.
+- **Still pending.** Guest cart transfer, account linking and checkout screens. Other backend routes are drafts, not run end to end.
 
 ## Run the backend
 

@@ -1,4 +1,4 @@
-// Only mobile login can use the local API. Email and guest flows remain demos.
+// Connected mode uses FastAPI for both mobile and email login.
 import { mockServer } from './mock-server';
 
 export type ApiOk<T> = { ok: true; message: string; data: T };
@@ -12,8 +12,7 @@ export const liveMobile = process.env.NEXT_PUBLIC_MOBILE_API === 'true';
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:8001/api/v1';
 
 async function call<T>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<ApiResult<T>> {
-  const mobile = path.startsWith('/auth/otp/') || ['/customer/profile', '/auth/customer-session', '/auth/logout', '/demo/inbox'].includes(path);
-  if (!liveMobile || !mobile) return mockServer.handle<T>(method, path, body);
+  if (!liveMobile) return mockServer.handle<T>(method, path, body);
   try {
     const response = await fetch(BASE + path, {
       method,
@@ -62,24 +61,17 @@ export const api = {
     return res.ok ? res.data.user : null;
   },
   emailSignIn: (email: string, password: string) =>
-    call<{ user: User }>('POST', '/auth/login', { email, password }),
+    call<{ user: User }>('POST', '/auth/login', { email, password, customer_only: true }),
   emailRegister: (name: string, email: string, password: string, acceptTerms: boolean, marketingOptIn: boolean) =>
-    call<{ email: string }>('POST', '/auth/register', { name, email, password, accept_terms: acceptTerms, marketing_opt_in: marketingOptIn }),
+    call<{ email: string }>('POST', '/auth/register', { role: 'customer', name, email, password, accept_terms: acceptTerms, marketing_opt_in: marketingOptIn }),
   forgotPassword: (email: string) => call<null>('POST', '/auth/password/forgot', { email }),
   resetPassword: (token: string, password: string) => call<{ user: User }>('POST', '/auth/password/reset', { token, password }),
   verifyEmail: (token: string) => call<{ user: User }>('POST', '/auth/email/verify', { token }),
   async signOut() {
     challenge = undefined;
-    if (liveMobile && !mockServer.currentUser()) return call<null>('POST', '/auth/logout');
-    return mockServer.handle<null>('POST', '/auth/logout', {});
+    return call<null>('POST', '/auth/logout');
   },
-  async demoInbox(): Promise<ApiResult<InboxMessage[]>> {
-    const local = await mockServer.handle<InboxMessage[]>('GET', '/demo/inbox', {});
-    if (!liveMobile || !local.ok) return local;
-    const sms = await call<InboxMessage[]>('GET', '/demo/inbox');
-    if (!sms.ok) return local.data.length ? local : sms;
-    return { ...sms, data: [...sms.data, ...local.data].sort((a,b) => b.at - a.at) };
-  },
+  demoInbox: () => call<InboxMessage[]>('GET', '/demo/inbox'),
 };
 
 // Same rules as the backend. The screen checks them for quick feedback; the server checks again.
@@ -93,6 +85,7 @@ export const rules = {
   passwordProblem: (password: string): string | null => {
     if (password.length < 8) return 'Use at least 8 characters.';
     if (password.length > 128) return 'Use 128 characters or fewer.';
+    if (new TextEncoder().encode(password).length > 72) return 'Use at most 72 bytes for your password.';
     if (COMMON_PASSWORDS.has(password.toLowerCase())) return 'This password is too common. Choose another.';
     return null;
   },

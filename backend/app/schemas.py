@@ -4,12 +4,15 @@ from pydantic import BaseModel, EmailStr, Field
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     email: EmailStr
-    password: str = Field(min_length=10, max_length=128)
+    password: str = Field(min_length=8, max_length=128)
+    accept_terms: bool = False
+    marketing_opt_in: bool = False
     role: str = Field(pattern="^(customer|partner)$")
     phone: str | None = Field(default=None, max_length=24)
 
 
 class LoginRequest(BaseModel):
+    customer_only: bool = False
     email: EmailStr
     password: str
 
