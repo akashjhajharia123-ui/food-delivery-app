@@ -281,6 +281,41 @@ async def get_cart(response: Response, guest_id: str | None = Cookie(default=Non
     return document(cart) if cart else {"items": []}
 
 
+def line_key(line: dict) -> tuple:
+    return (line["menu_item_id"], tuple(sorted((line.get("choices") or {}).items())),
+            tuple(sorted(line.get("add_ons") or [])), (line.get("note") or "").strip())
+
+
+async def merge_guest_cart(user_id: ObjectId, guest_id: str | None, response: Response):
+    """Move a guest's cart into the customer's cart once, right after they sign in.
+
+    Identical lines combine (up to 50); different ones stay separate. The guest cart is deleted
+    in the same transaction, so the merge can never happen twice."""
+    if not guest_id:
+        return
+    response.delete_cookie("guest_id", path="/")
+    db = get_db()
+
+    async def move(session):
+        guest = await db.carts.find_one_and_delete({"guest_id": guest_id}, session=session)
+        if not guest or not guest.get("items"):
+            return
+        mine = await db.carts.find_one({"user_id": user_id}, session=session)
+        lines = [dict(line) for line in (mine or {}).get("items", [])]
+        for line in guest["items"]:
+            same = next((x for x in lines if line_key(x) == line_key(line)), None)
+            if same:
+                same["qty"] = min(50, same["qty"] + line["qty"])
+            elif len(lines) < 100:
+                lines.append(line)
+        now = utcnow()
+        await db.carts.update_one({"user_id": user_id}, {"$set": {"items": lines, "updated_at": now},
+                                                         "$setOnInsert": {"created_at": now}}, upsert=True, session=session)
+
+    async with db.client.start_session() as session:
+        await session.with_transaction(move)
+
+
 @router.get("/customer/cart/current")
 async def cart_current(response: Response, guest_id: str | None = Cookie(default=None), access_token: str | None = Cookie(default=None)):
     user = None
@@ -291,6 +326,8 @@ async def cart_current(response: Response, guest_id: str | None = Cookie(default
         except Exception:
             user = None
     if user:
+        if user.get("role") == "customer":
+            await merge_guest_cart(user["_id"], guest_id, response)
         cart = await get_db().carts.find_one({"user_id": user["_id"]})
     else:
         guest_id = guest_id or str(uuid.uuid4())
@@ -328,15 +365,17 @@ def check_customization(item: dict, choices: dict[str, str], add_ons: list[str])
 
 async def cart_writer(response: Response, guest_id: str | None, access_token: str | None) -> dict:
     """The cart a write goes to: the signed-in customer's, or the guest's (creating the guest cookie if needed)."""
+    user = None
     if access_token:
         try:
             claim = jwt.decode(access_token, settings.jwt_secret, algorithms=["HS256"])
             user = await get_db().users.find_one({"_id": ObjectId(claim["sub"]), "role": "customer", "status": "active",
                                                    "token_version": claim.get("token_version")})
-            if user:
-                return {"user_id": user["_id"]}
         except Exception:
-            pass
+            user = None
+    if user:
+        await merge_guest_cart(user["_id"], guest_id, response)
+        return {"user_id": user["_id"]}
     guest_id = guest_id or str(uuid.uuid4())
     response.set_cookie("guest_id", guest_id, httponly=True, secure=settings.cookie_secure, samesite="lax", max_age=604800, path="/")
     return {"guest_id": guest_id}

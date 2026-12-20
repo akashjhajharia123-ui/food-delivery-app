@@ -116,7 +116,7 @@ Frontend: `npm run typecheck`, then by hand in Chrome at http://127.0.0.1:3000 a
 
 ## 8. Known limits and next decisions
 
-- **Guest cart → account cart merge on sign-in** isn't built yet. It touches authentication, which is shared, so it needs discussion first.
+- **Guest cart → account cart merge on sign-in** is now built: see [cart-merge.md](cart-merge.md).
 - **Editing a line's choices** (for example changing Large to Medium inside the cart) isn't built. For now, remove the line and add it again.
 - `DELETE /customer/cart` (written before this feature) trusts the sign-in token without re-checking the user. It's harmless for now, but it should use `cart_writer` like the other cart writes.
 - The bill (`calculate_bill`) still has its own price loop. It should reuse `check_customization` when checkout is built, so cart and bill can never disagree.
