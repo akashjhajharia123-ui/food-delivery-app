@@ -45,7 +45,7 @@ The 24 checks in `npm test` use the browser-only mode. Run them from frontend wi
 | --- | --- |
 | [Customer decisions](docs/customer-flow.md) | Current plan for sign-in, guest carts, search and filters |
 | [Mobile OTP request](docs/request-otp.md) | Request and response examples, limits, database changes and test cases |
-| [Database explorer](explorer/index.html) | Interactive reference for 16 collections with example documents |
+| [Database explorer](explorer/index.html) | Interactive reference for 18 collections with example documents |
 | [Customer API catalogue](explorer/customer-api/index.html) | Earlier draft covering 66 proposed operations, also available as [OpenAPI JSON](explorer/customer-api/customer-v1.openapi.json) |
 | [Backend](backend/app/routers.py) | Draft FastAPI routes for account, customer, partner and admin operations |
 | [Database definitions](backend/app/db) | MongoDB connection, collection rules and indexes |
@@ -69,7 +69,7 @@ The team foundation combines the backend startup work and redesigned login scree
 - **Old features removed.** Deal and coupon code is gone. `otp_codes` is no longer marked for retirement, so setup keeps it.
 - **Sample data.** `python -m app.db.seed` loads a pickup address, fees, 6 categories, 5 cuisines and 10 meals (one combo, one sold out). Safe to run many times.
 - **Tests.** Backend tests run against a separate `food_delivery_test` database.
-- **Mobile login.** The database supports phone-only customers. The [OTP request and verification endpoints](docs/request-otp.md) use MongoDB and issue a seven-day login cookie by default. Set a separate random OTP_SECRET of at least 32 characters in your local .env. The explorer still shows the earlier 16 collections.
+- **Mobile login.** The database supports phone-only customers. The [OTP request and verification endpoints](docs/request-otp.md) use MongoDB and issue a seven-day login cookie by default. Set a separate random OTP_SECRET of at least 32 characters in your local .env. The explorer shows all 18 collections using illustrative data.
 - **Still pending.** Email integration, guest cart transfer, account linking and checkout screens. Other backend routes are drafts, not run end to end.
 
 ## Run the backend
