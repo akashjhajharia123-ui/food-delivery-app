@@ -96,3 +96,17 @@ export const COMMON_PASSWORDS = new Set([
   '12345678', '123456789', '1234567890', 'password', 'password1', 'password123', 'qwerty123', 'iloveyou',
   '11111111', '00000000', 'abcd1234', 'india123', 'welcome1', 'admin123', 'qwertyuiop', '87654321',
 ]);
+
+export type Dish = {
+  _id: string; name: string; restaurant_name: string; price_paise: number;
+  food_type: 'veg' | 'egg' | 'non_veg'; category_ids: string[]; in_stock: boolean;
+};
+type Items = { items: Dish[] };
+type Cart = { items: { menu_item_id: string; qty: number }[] };
+export const catalogue = {
+  home: () => call<Items & { categories: { _id: string; name: string }[] }>('GET', '/customer/home'),
+  search: (q: string) => call<Items>('GET', '/customer/search?q=' + encodeURIComponent(q)),
+  cart: () => call<Cart>('GET', '/customer/cart/current'),
+  add: (menu_item_id: string) => call<Cart>('POST', '/customer/cart/items', { menu_item_id, qty: 1 }),
+  clear: () => call('DELETE', '/customer/cart'),
+};

@@ -5,6 +5,7 @@ import { ArrowLeft, CircleHelp, X } from 'lucide-react';
 import { CheckEmail, EmailStep, ForgotStep, OtpStep, ProfileStep, ResetStep, Welcome, type Screen } from './auth';
 import { DemoInbox } from './inbox';
 import { api, liveMobile, type User } from './lib/api';
+import { Catalogue } from './catalogue';
 import { MenuPreview } from './menu-preview';
 import { Showcase } from './showcase';
 
@@ -18,7 +19,7 @@ function About() {
         <button type="button" className="close" aria-label="Close" onClick={() => dialog.current?.close()}><X size={20} /></button>
       </div>
       <p>Sign in with mobile or email, or explore as a guest. Codes and links go to the demo inbox instead of your phone or email.</p>
-      <p>{liveMobile ? 'Mobile and email accounts are saved in local MongoDB. Use fictional details only. Meals are simulated.' : 'This browser remembers your mobile demo greeting for seven days or until you sign out.'} No real messages, payments or orders.</p>
+      <p>{liveMobile ? 'Mobile and email accounts are saved in local MongoDB. Use fictional details only. Meals come from the local menu.' : 'This browser remembers your mobile demo greeting for seven days or until you sign out.'} No real messages, payments or orders.</p>
     </dialog>
   </>;
 }
@@ -50,6 +51,17 @@ export default function Home() {
     const res = await api.verifyEmail(token);
     if (res.ok) signedIn(res.data.user, 'Email verified. Welcome to Bitezy!');
     else alertLink(res.message);
+  }
+  if (liveMobile && (screen.name === 'guest' || screen.name === 'home')) {
+    return <Catalogue user={screen.name === 'home' ? screen.user : null}
+      note={linkError || (screen.name === 'home' ? screen.note : undefined)}
+      exit={async () => {
+        if (screen.name === 'home') {
+          const result = await api.signOut();
+          if (!result.ok && result.error_code !== 'UNAUTHENTICATED') return alertLink(result.message);
+        }
+        go({ name: 'welcome' });
+      }} />;
   }
   return <main className="shell">
     <Showcase selected={selected} onSelect={setSelected} />

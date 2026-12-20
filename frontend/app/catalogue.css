@@ -1,0 +1,57 @@
+.shop{width:min(1160px,92%);margin:auto;padding-bottom:64px}
+.shop header,.shop-actions,.shop nav,.shop button,.shop-tools,.shop footer,.basket>div,.shop small,.food-hero label{display:flex;align-items:center;gap:10px}
+.shop header,.shop footer,.basket>div{justify-content:space-between}
+.shop header{padding:22px 0}
+.shop .brand{color:var(--saffron);font-size:2rem}
+.shop button,.shop select{font:600 14px var(--body);padding:10px 16px;border-radius:40px}
+.shop .bag,.shop nav button[aria-pressed=true]{background:var(--ink);color:white}
+.shop .bag span{background:white;color:var(--ink);padding:2px 7px;border-radius:20px}
+.food-hero{padding:clamp(26px,4vw,56px);border-radius:28px;color:white;background:linear-gradient(90deg,#32180ffa 10%,#3d1c10e8 32%,transparent 83%),url('/margherita.webp') center 52%/cover}
+.food-hero h1{font:600 16px var(--body);color:#ffd8ab;letter-spacing:0}
+.food-hero p{font:750 clamp(42px,5.8vw,78px)/.93 var(--display);letter-spacing:-.04em;margin:12px 0 24px}
+.food-hero label{width:min(430px,100%);background:white;padding:15px 20px;color:var(--muted);border-radius:32px}
+.food-hero input{width:100%;min-width:0;color:var(--ink);font-size:16px}
+.shop nav{overflow:auto;padding:24px 0;white-space:nowrap}
+.shop nav button,.shop-tools button,.shop select{border:1px solid var(--line);min-height:44px}
+.shop nav span{font-size:20px}
+.shop-tools{flex-wrap:wrap;margin:10px 0 18px}
+.shop h2{font:720 32px/1.15 var(--display);margin-right:auto;letter-spacing:-.03em}
+.shop-tools button[aria-pressed=true]{background:#e8f7e9;border-color:#228746}
+.shop-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.shop article{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:22px;overflow:hidden}
+.dish-art{display:grid;place-items:center;aspect-ratio:2.15;background:#fff2dd center/cover;font-size:54px}
+.art-Pizza{background-image:url('/margherita.webp')}
+.art-Biryani{background-image:url('/biryani.webp')}
+.art-Burger{background-image:url('/burger.webp')}
+.dish-info{padding:18px 20px 8px}
+.shop h3{font:680 24px/1.1 var(--display);margin-top:8px;overflow-wrap:anywhere}
+.shop small,.dish-info p{font-size:14px;color:var(--muted)}
+.shop small{gap:5px;font-size:12px}
+.food-dot{width:12px;height:12px;display:inline-block;background:#b42e16;border:2px solid white;outline:1px solid #b42e16;border-radius:50%}
+.food-dot.veg{background:#18834c;outline-color:#18834c}
+.food-dot.egg{background:#cb810e;outline-color:#cb810e}
+.shop footer{padding:8px 20px 18px;margin-top:auto;font-size:18px}
+.shop footer button{background:var(--soft);color:var(--saffron-deep);min-width:88px;justify-content:center}
+.shop button:hover:not(:disabled){background:var(--saffron);color:white}
+.shop button:disabled{opacity:.65}
+.basket{margin:auto;width:min(430px,92vw);color:var(--ink);background:white;border-radius:24px;padding:24px}
+.basket::backdrop{background:#25150780}
+.basket>div{padding:14px 0;border-bottom:1px solid var(--line)}
+.basket .action{margin-top:20px;justify-content:center}
+@media(max-width:880px){.shop-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){
+.shop-grid{grid-template-columns:1fr;gap:14px}
+.shop .brand{font-size:24px;gap:5px}
+.shop header button,.shop-tools button,.shop select{padding:9px;font-size:13px;gap:5px}
+.shop-actions{gap:0}
+.shop h2{width:100%;font-size:27px}
+.shop nav{padding:16px 0}
+.shop nav button{padding:8px 13px}
+.food-hero{padding:24px 18px;background-position:60% center}
+.food-hero label{padding:12px}
+.shop article{display:grid;grid-template-columns:1fr 36%;align-items:center;padding:14px;gap:12px}
+.dish-art{grid-area:1/2/3/3;width:100%;aspect-ratio:1;border-radius:14px;font-size:34px}
+.dish-info,.shop footer{padding:0}
+.shop h3{font-size:21px}
+.shop footer button{padding:9px;min-width:74px}
+}

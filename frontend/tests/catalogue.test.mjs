@@ -1,0 +1,34 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+
+for(const width of [390,1280]) test('guest menu and persistent cart at '+width,async t=>{
+  const browser=await chromium.launch({channel:'chrome'});
+  t.after(()=>browser.close());
+  const p=await browser.newPage({viewport:{width,height:850}});
+  p.setDefaultTimeout(5000);
+  const click=name=>p.getByRole('button',{name,exact:true}).click();
+  const search=p.getByRole('searchbox');
+  await p.goto(process.env.APP_URL || 'http://127.0.0.1:3000/');
+  await click('Explore as guest');
+  await p.getByRole('article').first().waitFor();
+  assert.equal(await p.evaluate(()=>document.body.scrollWidth),width);
+  await click('Veg only');
+  assert.equal(await p.getByText('Chicken Biryani').count(),0);
+  await click('Veg only');
+  await search.fill('paneer pizza');
+  await p.getByText('Paneer Tikka Pizza').waitFor();
+  await click('Add Paneer Tikka Pizza');
+  await p.getByRole("button",{name:"Cart 1",exact:true}).waitFor();
+  await p.reload({waitUntil:'networkidle'});
+  await click('Explore as guest');
+  await click('Cart 1');
+  await p.getByText('1 × Paneer Tikka Pizza').waitFor();
+  await click('Clear cart');
+  await p.getByText('Your cart is empty.').waitFor();
+  await click('Close cart');
+  await search.fill('jamun');
+  const sold=p.getByRole('button',{name:/Sold out Gulab/});
+  await sold.waitFor();
+  assert.ok(await sold.isDisabled());
+});

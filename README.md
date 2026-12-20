@@ -23,7 +23,7 @@ Open [the welcome screen](http://127.0.0.1:3000/). By default, the frontend runs
 
 - **Mobile** accepts a sample Indian phone number. Request a code and read it in the **Demo inbox**. New customers can save their name or choose **Skip for now**. Connected mode saves the name in MongoDB. The order API requires a name before accepting an order. The checkout screen is still pending.
 - **Email** lets you try registration, verification, login and password recovery with test data.
-- **Guest** opens a sample menu with three meals.
+- **Guest** opens the catalogue without login.
 
 ### Connected customer login
 
@@ -31,12 +31,12 @@ Use fictional emails and phone numbers only. Anyone who can use this demo can re
 
 1. Follow the backend setup below. In the project .env set DEMO_SMS_ENABLED=true and supply a separate random OTP_SECRET. Recreate the API after configuration changes with `docker compose up -d --no-deps api`. Run `docker compose exec api python -m app.db.indexes` to apply the 18 collection definitions.
 2. Set NEXT_PUBLIC_MOBILE_API=true in frontend/.env.local and rebuild and restart the frontend. Use http://127.0.0.1:3000 so the browser and API use the same host. The default API is http://127.0.0.1:8001/api/v1.
-3. Request a code, open Demo inbox in that browser and enter the six digits. A signed browser cookie limits the inbox to the latest active request. The login session lasts seven days by default. Refreshing returns you to the sample menu. Sign out to end the browser session.
+3. Request a code, open Demo inbox in that browser and enter the six digits. A signed browser cookie limits the inbox to the latest active request. The login session lasts seven days by default. Refreshing returns you to the menu. Sign out to end the browser session.
 
 4. For email signup, choose Use email instead, then Create account. Open Demo inbox in the same browser to verify within 24 hours. Re-registering an unfinished account replaces the pending link. Existing active credentials stay unchanged. Passwords need at least eight characters, must fit in 72 UTF-8 bytes and cannot be on the demo common-password list.
 5. Forgot password issues a single-use customer reset link for 15 minutes. Only the newest link works. Resetting creates a new session and invalidates previous sessions. Email and SMS delivery are simulated. The two configuration flags above enable both customer login methods.
 
-Guest browsing still uses sample meals. For a browser-only walkthrough set NEXT_PUBLIC_MOBILE_API=false and rebuild.
+Connected mode reads the MongoDB catalogue for guests and customers. Search supports multiple words, category browsing, vegetarian filtering and price sorting. Use Add to build a cart and Cart to review its meal subtotal or clear it. Guest cart transfer and checkout remain pending. Run node --test tests/catalogue.test.mjs from frontend against the local seeded app. For a browser-only walkthrough set NEXT_PUBLIC_MOBILE_API=false and rebuild.
 
 ### Check the frontend
 

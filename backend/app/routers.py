@@ -229,7 +229,10 @@ async def search(q: str = Query(min_length=2, max_length=100)):
     text = q.strip()
     db = get_db()
     category_ids = await db.categories.distinct("_id", {"name": {"$regex": "^" + re.escape(text) + "$", "$options": "i"}})
-    query = {"$or": [{"name": {"$regex": re.escape(text), "$options": "i"}}, {"category_ids": {"$in": category_ids}}], "deleted": {"$ne": True}}
+    terms = [{"name": {"$regex": re.escape(word), "$options": "i"}} for word in text.split()]
+    if not terms:
+        return {"items": []}
+    query = {"$or": [{"$and": terms}, {"category_ids": {"$in": category_ids}}], "deleted": {"$ne": True}}
     items = await db.menu_items.find(query).sort("name", 1).to_list(200)
     # Available meals first; sold-out meals stay visible at the bottom.
     items.sort(key=lambda item: not item.get("in_stock", False))
@@ -292,12 +295,12 @@ async def add_cart_item(payload: CartItemInput, response: Response, guest_id: st
     item_id = oid(payload.menu_item_id)
     item = await db.menu_items.find_one({"_id": item_id, "in_stock": True, "deleted": {"$ne": True}})
     if not item: raise HTTPException(404, "Dish is unavailable")
-    cart = await db.carts.find_one(owner)
-    entry = {"menu_item_id": item_id, "qty": payload.qty, "choices": payload.choices, "add_ons": payload.add_ons, "note": payload.note}
-    items = cart.get("items", []) if cart else []
-    items.append(entry)
-    await db.carts.update_one(owner, {"$set": {"items": items, "updated_at": utcnow()}, "$setOnInsert": {"created_at": utcnow()}}, upsert=True)
-    return {"ok": True, "items": document(items)}
+    entry = {"menu_item_id": item_id, "qty": payload.qty, "choices": payload.choices,
+             "add_ons": payload.add_ons, "note": payload.note or ""}
+    cart = await db.carts.find_one_and_update(owner, {
+        "$push": {"items": entry}, "$set": {"updated_at": utcnow()},
+        "$setOnInsert": {"created_at": utcnow()}}, upsert=True, return_document=ReturnDocument.AFTER)
+    return {"ok": True, "items": document(cart["items"])}
 
 
 @router.delete("/customer/cart")
