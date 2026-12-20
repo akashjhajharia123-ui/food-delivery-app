@@ -15,6 +15,7 @@ from fastapi import APIRouter, Body, Cookie, Depends, File, HTTPException, Query
 from gridfs import AsyncGridFSBucket
 from pymongo import ReturnDocument
 
+from app import partner_availability as availability
 from app.core.config import settings
 from app.core.deps import current_user, public_user, require_role
 from app.core.responses import EnvelopeRoute
@@ -85,7 +86,7 @@ async def register(payload: RegisterRequest):
                    role=payload.role, status=status, token_version=0, failed_logins=0, wallet_balance_paise=0,
                    addresses=[], recent_searches=[], veg_mode=False)
     if payload.role == "partner":
-        user["partner"] = {"vehicle": {}, "documents_file_ids": [], "online": False, "cash_in_hand_paise": 0}
+        user["partner"] = {"documents_file_ids": [], "online": False, "cash_in_hand_paise": 0}
     inserted = await db.users.insert_one(user)
     user["_id"] = inserted.inserted_id
     return {"user": public_user(user), "message": "Partner accounts need admin approval." if status == "pending" else "Account created."}
@@ -417,35 +418,13 @@ async def customer_cancel(order_id: str, payload: StatusInput = Body(default=Sta
     return {"ok": True}
 
 
-@partner.patch("/status")
-async def partner_status(payload: dict = Body(...), user: dict = Depends(require_role("partner"))):
-    online = bool(payload.get("online"))
-    await get_db().users.update_one({"_id": user["_id"]}, {"$set": {"partner.online": online, "updated_at": utcnow()}})
-    return {"online": online}
-
-
-@partner.patch("/location")
-async def partner_location(payload: dict = Body(...), user: dict = Depends(require_role("partner"))):
-    lat, lng = float(payload["latitude"]), float(payload["longitude"])
-    point = {"type": "Point", "coordinates": [lng, lat]}
-    await get_db().users.update_one({"_id": user["_id"]}, {"$set": {"partner.last_location": point, "updated_at": utcnow()}})
-    return {"ok": True}
-
-
-@partner.get("/orders/available")
-async def available_orders(user: dict = Depends(require_role("partner"))):
-    if not user.get("partner", {}).get("online"): raise HTTPException(409, "Go online to see orders")
-    orders = await get_db().orders.find({"status": "ready", "partner_id": None}).sort("created_at", 1).limit(50).to_list(50)
-    return document(orders)
-
-
-@partner.post("/orders/{order_id}/accept")
-async def partner_accept(order_id: str, user: dict = Depends(require_role("partner"))):
-    if not user.get("partner", {}).get("online"): raise HTTPException(409, "Go online first")
-    order = await get_db().orders.find_one_and_update({"_id": oid(order_id), "status": "ready", "partner_id": None},
-        {"$set": {"partner_id": user["_id"], "updated_at": utcnow()}, "$push": {"status_history": {"status": "ready", "at": utcnow(), "by_user_id": user["_id"], "by_role": "partner"}}}, return_document=ReturnDocument.AFTER)
-    if not order: raise HTTPException(409, "Another partner took this order")
-    return document(order)
+partner.patch("/status")(availability.change_status)
+partner.patch("/location")(availability.set_location)
+partner.delete("/location")(availability.stop_location)
+partner.get("/dashboard")(availability.dashboard)
+partner.get("/orders/available")(availability.available_orders)
+partner.post("/orders/{order_id}/accept")(availability.claim)
+partner.post("/orders/{order_id}/release")(availability.release)
 
 
 @partner.post("/orders/{order_id}/picked-up")
