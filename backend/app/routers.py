@@ -24,7 +24,7 @@ from app.core.security import create_token, hash_password, verify_password
 from app.core.serialization import document
 from app.db import mongo
 from app.db.mongo import get_db
-from app.schemas import CartItemInput, CartQtyInput, DecisionInput, DeliveryInput, LoginRequest, OrderInput, RegisterRequest, StatusInput
+from app.schemas import CartItemInput, CartQtyInput, DecisionInput, DeliveryInput, LoginRequest, RegisterRequest, StatusInput
 
 router = APIRouter(route_class=EnvelopeRoute)
 # Browsing is public so guests can look at meals without an account.
@@ -431,128 +431,6 @@ async def clear_cart(guest_id: str | None = Cookie(default=None), access_token: 
     return {"ok": True}
 
 
-@router.post("/customer/checkout/preview")
-async def checkout_preview(payload: OrderInput, user: dict = Depends(require_role("customer"))):
-    return document(await calculate_bill(user, payload))
-
-
-async def calculate_bill(user: dict, payload: OrderInput):
-    db = get_db()
-    cart = await db.carts.find_one({"user_id": user["_id"]})
-    if not cart or not cart.get("items"): raise HTTPException(400, "Your cart is empty")
-    items, subtotal = [], 0
-    for entry in cart["items"]:
-        dish = await db.menu_items.find_one({"_id": entry["menu_item_id"], "in_stock": True, "deleted": {"$ne": True}})
-        if not dish: raise HTTPException(409, "A dish in your cart is no longer available")
-        unit = dish["price_paise"]
-        choices = entry.get("choices", {})
-        for group in dish.get("option_groups", []):
-            selected = choices.get(group["name"])
-            choice = next((x for x in group.get("choices", []) if x["name"] == selected), None)
-            if group.get("required") and choice is None: raise HTTPException(422, f"Choose {group['name']} for {dish['name']}")
-            if choice: unit += int(choice.get("extra_paise", 0))
-        for addon_name in entry.get("add_ons", []):
-            addon = next((x for x in dish.get("add_ons", []) if x["name"] == addon_name), None)
-            if addon is None: raise HTTPException(422, "An add-on is no longer available")
-            unit += int(addon.get("extra_paise", 0))
-        line = unit * int(entry["qty"]); subtotal += line
-        members = [dish]
-        if dish.get("item_type") == "combo":
-            parts = await db.menu_items.find({"_id": {"$in": dish["item_ids"]}, "in_stock": True, "deleted": {"$ne": True}, "item_type":{"$ne":"combo"}}).to_list(None)
-            by_id = {part["_id"]: part for part in parts}
-            if any(i not in by_id for i in dish["item_ids"]):
-                raise HTTPException(409, "A meal in this combo is unavailable")
-            members = [by_id[i] for i in dish["item_ids"]]
-        meals = [{"menu_item_id": part["_id"], "name": part["name"], "restaurant_name": part["restaurant_name"]} for part in members]
-        items.append({**entry, "meals": meals, "restaurant_name": dish["restaurant_name"], "name": dish["name"], "food_type": dish["food_type"], "price_paise": unit, "line_total_paise": line})
-    cfg = await db.settings.find_one({"_id": "platform"}) or {"fees": {"delivery_per_km_paise": 800, "min_delivery_paise": 2000, "platform_paise": 500}, "gst_pct": 5}
-    fees = cfg.get("fees", {})
-    packaging = 0; delivery = int(fees.get("min_delivery_paise", 2000)); platform_fee = int(fees.get("platform_paise", 500))
-    gst = round((subtotal + packaging) * float(cfg.get("gst_pct", 5)) / 100)
-    total = subtotal + packaging + delivery + platform_fee + gst
-    if payload.payment_method == "wallet" and payload.wallet_used_paise == 0:
-        wallet_used = total + payload.tip_paise
-    else: wallet_used = payload.wallet_used_paise
-    if wallet_used > user.get("wallet_balance_paise", 0): raise HTTPException(400, "Wallet balance is too low")
-    if payload.payment_method == "cod" and wallet_used > 0 and wallet_used >= total + payload.tip_paise:
-        raise HTTPException(422, "Use wallet payment for a fully wallet-paid order")
-    bill = {"items_paise": subtotal, "packaging_paise": packaging, "delivery_fee_paise": delivery,
-            "platform_fee_paise": platform_fee, "gst_paise": gst, "total_paise": total}
-    return {"items": items, "bill": bill, "tip_paise": payload.tip_paise, "wallet_used_paise": wallet_used,
-            "to_collect_paise": max(0, total + payload.tip_paise - wallet_used), "payment_method": payload.payment_method}
-
-
-@router.post("/customer/orders", status_code=201)
-async def place_order(payload: OrderInput, user: dict = Depends(require_role("customer"))):
-    if not (user.get("name") or "").strip():
-        raise HTTPException(422, "Enter your name before placing an order.")
-    db = get_db(); billdata = await calculate_bill(user, payload); now = utcnow()
-    if payload.address_id:
-        address = next((a for a in user.get("addresses", []) if str(a.get("_id")) == payload.address_id), None)
-        if not address: raise HTTPException(404, "Saved address not found")
-    elif payload.address:
-        address = payload.address
-    else: raise HTTPException(422, "Choose a delivery address")
-    order_no = f"FD-{now:%Y%m%d}-{secrets.token_hex(3).upper()}"
-    pickup_otp = f"{secrets.randbelow(1000000):06d}"
-    config = await db.settings.find_one({"_id": "platform"})
-    if not config or not config.get("default_pickup_address"):
-        raise HTTPException(409, "Configure the pickup address before placing an order")
-    order = new_doc(_id=ObjectId(), pickup_address=config["default_pickup_address"], order_no=order_no, customer_id=user["_id"], partner_id=None,
-        items=billdata["items"], bill=billdata["bill"], tip_paise=payload.tip_paise,
-        payment={"method": payload.payment_method, "wallet_used_paise": billdata["wallet_used_paise"], "to_collect_paise": billdata["to_collect_paise"], "status": "pending"},
-        address={k: address.get(k) for k in ["label", "line", "landmark", "location"] if k in address},
-        instructions=payload.instructions or "", no_cutlery=payload.no_cutlery, status="placed",
-        status_history=[{"status": "placed", "at": now, "by_user_id": user["_id"], "by_role": "customer"}],
-        delivery_otp_hash=hashlib.sha256(pickup_otp.encode()).hexdigest(), otp_attempts=0, refund_paise=0)
-    session_client = mongo.client
-    if session_client is None: raise HTTPException(503, "Database is unavailable")
-    async with session_client.start_session() as session:
-        async with await session.start_transaction():
-            current_cart = await db.carts.find_one({"user_id": user["_id"]}, session=session)
-            if not current_cart: raise HTTPException(409, "Cart changed. Please try checkout again.")
-            # A transaction and conditional balance update prevent double spends.
-            if billdata["wallet_used_paise"]:
-                updated = await db.users.update_one({"_id": user["_id"], "wallet_balance_paise": {"$gte": billdata["wallet_used_paise"]}},
-                    {"$inc": {"wallet_balance_paise": -billdata["wallet_used_paise"]}, "$set": {"updated_at": now}}, session=session)
-                if not updated.modified_count: raise HTTPException(409, "Wallet balance changed. Review checkout.")
-                await db.wallet_transactions.insert_one(new_doc(user_id=user["_id"], type="debit", amount_paise=billdata["wallet_used_paise"], reason="order_payment", order_id=order["_id"], balance_after_paise=user.get("wallet_balance_paise", 0)-billdata["wallet_used_paise"], idempotency_key=f"order:{order_no}"), session=session)
-            res = await db.orders.insert_one(order, session=session)
-            order_id = res.inserted_id
-            if billdata["wallet_used_paise"]:
-                await db.wallet_transactions.update_one({"idempotency_key": f"order:{order_no}"}, {"$set": {"order_id": order_id}}, session=session)
-            await db.carts.delete_one({"_id": current_cart["_id"]}, session=session)
-            await db.notifications.insert_one(new_doc(user_id=user["_id"], type="order_status", title="Order placed", body=f"Order {order_no} was placed.", link=f"/orders/{order_id}", read=False), session=session)
-    order["_id"] = order_id
-    return {"order": document(order), "delivery_otp": None}
-
-
-@customer.get("/orders")
-async def customer_orders(user: dict = Depends(require_role("customer"))):
-    docs = await get_db().orders.find({"customer_id": user["_id"]}).sort("created_at", -1).limit(100).to_list(100)
-    return document(docs)
-
-
-@customer.get("/orders/{order_id}")
-async def customer_order(order_id: str, user: dict = Depends(require_role("customer"))):
-    order = await get_db().orders.find_one({"_id": oid(order_id), "customer_id": user["_id"]})
-    if not order: raise HTTPException(404, "Order not found")
-    result = document(order)
-    if order.get("status") in {"picked_up", "delivered"}:
-        message = await get_db().fake_outbox.find_one({"order_id": order["_id"], "to": user["email"], "channel": "sms"}, sort=[("created_at", -1)])
-        if message and message.get("encrypted"):
-            result["delivery_message"] = reveal_text(message["body"])
-    return result
-
-
-@customer.post("/orders/{order_id}/cancel")
-async def customer_cancel(order_id: str, payload: StatusInput = Body(default=StatusInput()), user: dict = Depends(require_role("customer"))):
-    order = await get_db().orders.find_one({"_id": oid(order_id), "customer_id": user["_id"], "status": "placed"})
-    if not order: raise HTTPException(409, "Only a placed order can be cancelled")
-    await get_db().orders.update_one({"_id": order["_id"], "status": "placed"}, {"$set": {"status": "cancelled", "cancelled_by": "customer", "cancel_reason": payload.reason or "Customer cancelled", "updated_at": utcnow()}, "$push": {"status_history": {"status": "cancelled", "at": utcnow(), "by_user_id": user["_id"], "by_role": "customer"}}})
-    return {"ok": True}
-
-
 @partner.patch("/status")
 async def partner_status(payload: dict = Body(...), user: dict = Depends(require_role("partner"))):
     online = bool(payload.get("online"))
@@ -832,24 +710,6 @@ async def admin_complaints(status: str | None = None):
     return document(await get_db().complaints.find(query).sort("created_at", -1).limit(300).to_list(300))
 
 
-@customer.post("/complaints", status_code=201)
-async def create_complaint(payload: dict = Body(...), user: dict = Depends(require_role("customer"))):
-    order = await get_db().orders.find_one({"_id": oid(str(payload.get("order_id", ""))), "customer_id": user["_id"], "status": "delivered"})
-    if not order: raise HTTPException(404, "Delivered order not found")
-    cfg = await get_db().settings.find_one({"_id": "platform"}) or {}
-    if utcnow() - order["updated_at"] > timedelta(hours=int(cfg.get("complaint_window_hrs", 2))): raise HTTPException(409, "The complaint window has closed")
-    count = await get_db().complaints.count_documents({"ticket_no": {"$regex": f"^FD-{datetime.now():%Y%m%d}-"}})
-    ticket = f"FD-{datetime.now():%Y%m%d}-{count+1:04d}"
-    complaint = new_doc(ticket_no=ticket, order_id=order["_id"], raised_by=user["_id"], against=payload.get("against", "app"), type=payload.get("type", "other"), description=str(payload.get("description", ""))[:2000], photo_file_ids=[], status="open")
-    result = await get_db().complaints.insert_one(complaint); complaint["_id"] = result.inserted_id
-    return document(complaint)
-
-
-@customer.get("/complaints")
-async def customer_complaints(user: dict = Depends(require_role("customer"))):
-    return document(await get_db().complaints.find({"raised_by": user["_id"]}).sort("created_at", -1).to_list(100))
-
-
 @admin.post("/complaints/{complaint_id}/decide")
 async def decide_complaint(complaint_id: str, payload: DecisionInput, user: dict = Depends(require_role("admin"))):
     if payload.action == "refund":
@@ -918,11 +778,6 @@ async def hide_order_review(order_id: str, kind: str, payload: dict = Body(...),
         raise HTTPException(404, "Review not found")
     await record_audit(user, "reviews.hide", "orders", target, after={"kind": kind, "reason": reason})
     return {"hidden": True}
-
-
-@customer.get("/notifications")
-async def customer_notifications(user: dict = Depends(require_role("customer"))):
-    return document(await get_db().notifications.find({"user_id": user["_id"]}).sort("created_at", -1).limit(100).to_list(100))
 
 
 @customer.get("/fake-inbox")

@@ -30,16 +30,6 @@ class CartQtyInput(BaseModel):
     qty: int = Field(ge=0, le=50)  # 0 removes the line
 
 
-class OrderInput(BaseModel):
-    address_id: str | None = None
-    address: dict | None = None
-    payment_method: str = Field(pattern="^(cod|wallet)$")
-    wallet_used_paise: int = Field(default=0, ge=0)
-    tip_paise: int = Field(default=0, ge=0, le=100000)
-    instructions: str | None = Field(default=None, max_length=300)
-    no_cutlery: bool = False
-
-
 class StatusInput(BaseModel):
     prep_time_min: int = Field(default=30, ge=5, le=180)
     reason: str | None = Field(default=None, max_length=300)

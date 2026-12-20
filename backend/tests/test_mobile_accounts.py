@@ -51,9 +51,9 @@ async def test_verified_customer_can_resume_name_step(client):
 @pytest.mark.anyio
 async def test_name_required_before_order():
     from fastapi import HTTPException
-    from app.routers import place_order
+    from app.customer_app import place_order
 
     with pytest.raises(HTTPException) as error:
-        await place_order(None, user={"role": "customer", "status": "active"})
+        await place_order(None, user={"role": "customer", "status": "active"}, idempotency_key=None)
     assert error.value.status_code == 422
     assert "name" in error.value.detail
