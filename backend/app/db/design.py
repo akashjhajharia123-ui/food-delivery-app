@@ -39,6 +39,7 @@ PAYMENT["oneOf"] = [{"properties":{"method":enum("wallet"),"to_collect_paise":en
                     {"properties":{"method":enum("cod"),"wallet_used_paise":enum(0)}}]
 BILL = obj("total_paise items_paise", total_paise=MONEY, items_paise=MONEY, packaging_paise=MONEY, delivery_fee_paise=MONEY, platform_fee_paise=MONEY, gst_paise=MONEY)
 PARTNER = obj("online", online=BOOL, vehicle=obj("type number",type=NAME,number=NAME), documents_file_ids=IDS,
+              date_of_birth=kind("string", pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"), vehicle_available=BOOL,
               last_location=POINT, rejection_reason=STR, cash_in_hand_paise=MONEY)
 SHAPES = {
     "users": obj("name email password_hash role status", name=NAME, email=NAME, password_hash=NAME,
