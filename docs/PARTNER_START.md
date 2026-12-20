@@ -2,6 +2,8 @@
 
 A delivery partner can sign in, go online, see privacy-filtered ready orders, reserve one and release it before pickup. Use fictional information only.
 
+For new and returning applicants, follow the [Day 2 registration guide](PARTNER_DAY2.md).
+
 ## How the feature works
 
 1. The page in `partner-frontend/app/page.tsx` collects the partner's email and password. Next.js forwards these to the existing FastAPI login. Only an approved partner gets a partner session. The local Next.js route keeps a separate browser cookie so customer and admin sessions stay separate.
@@ -56,13 +58,13 @@ Stop any other app on the same ports before starting this test. The browser test
 
 ## Checks and limits
 
-On Linux with Python 3.12, MongoDB 7.0.48, Node 24 and headless Chromium, 29 backend tests passed. The Next.js build, TypeScript check and browser journey passed. Browser tests cover a simulated location, order acceptance, pausing, offline display, release, sign-out, theme persistence and width checks at 320, 390 and 1024 pixels. Windows setup commands have not been run here.
+On Linux with Python 3.12, MongoDB 7.0.48, Node 24 and headless Chromium, 33 backend tests passed. The Next.js build, TypeScript check and both browser journeys passed. Browser tests cover a simulated location, order acceptance, pausing, offline display, release, sign-out, theme persistence and width checks at 320, 390 and 1024 pixels. Windows setup commands have not been run here.
 
 This first feature samples coordinates at specific actions. It does not constantly track GPS or prove that a submitted location is genuine. The backend uses the last shared location until cleared. If the tab is closed, a location may remain saved. On network loss, the open page retains its current summary in memory. Reloading offline is outside this milestone.
 
 The shared checkout does not yet supply a safe delivery area or a reliable earnings quote. Agree on area, distance, rates and quote timing with Akash and Rahul before enabling those fields and additional sort modes. The shared seed still uses ₹25 and ₹6/km. The agreed partner plan uses ₹30, ₹5/km and a ₹10 peak bonus. No rates were changed.
 
-Registration, mobile login, pending access, document-level approval, pickup, navigation, on-demand OTP, private delivery proof, financial settlement, support and notifications are follow-up work. The old pickup and delivery endpoints still have the earlier OTP, GPS and photo behavior. The new interface does not call them. No shared schema, customer or admin code was changed.
+Mobile login, contact verification, document-level approval, pickup, navigation, on-demand OTP, private delivery proof, financial settlement, support and notifications are follow-up work. The old pickup and delivery endpoints still have the earlier OTP, GPS and photo behavior. The new interface does not call them. Day 2 adds two optional fields to the partner data definition. The customer and admin flows are unchanged.
 
 ## Register a pending partner
 
@@ -72,7 +74,7 @@ In the local FastAPI docs, use POST /api/v1/auth/register with name, email, a te
 
 **Checkpoint on 19 December 2026.** Branch `feature/partner-registration` builds on `780dbef`, which includes the merged admin portal. Commit `4ba3011` added the partner dashboard, availability and order reservations. Commit `d92c254` fixed registration by omitting incomplete vehicle data. The Windows walkthrough used a local API on 8002 and MongoDB on host port 27018. Swagger returned HTTP 201 for a fictional partner. The new pending record was visible in Compass. No credentials or local overrides belong in Git.
 
-**First task for Kanishk.** Review the registration form and document submission plan with Rahul and Akash. Keep the pending test account. Do not manually activate it. Once the team agrees on the fields and permissions, build a resumable registration form and verify that a pending partner can see their review status but cannot claim work.
+**Next task for Kanishk.** Review the saved application and private document links with Rahul. Agree on how to display incomplete applications separately from submissions, decide when a licence is needed, and coordinate approval with the new vehicle field. Keep the pending test account. Do not manually activate it.
 
 | Owner | Decisions to settle before integration |
 | --- | --- |

@@ -7,7 +7,7 @@
     "build": "next build --webpack",
     "start": "next start --hostname 127.0.0.1 --port 3002",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/availability.test.mjs"
+    "test": "node --test tests/availability.test.mjs tests/application.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/anek-latin": "^5.3.1",

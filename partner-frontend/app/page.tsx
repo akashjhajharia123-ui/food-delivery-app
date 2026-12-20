@@ -129,6 +129,7 @@ export default function Home() {
         <label>Email<input type="email" name="email" autoComplete="email" required/></label>
         <label>Password<input type="password" name="password" autoComplete="current-password" required/></label>
         <button className="primary" disabled={disabled}>Sign in <ArrowRight size={20}/></button>
+        <a className="apply-link" href="/apply">Apply or resume registration</a>
         <small>Local learning project · Use test accounts only</small>
       </form> :
       <>

@@ -6,13 +6,13 @@ We’re building one food ordering app for customers, delivery partners and an a
 
 See the [progress and roadmap](docs/ROADMAP.md) for completed work, the next 22 steps and a walkthrough for all three roles.
 
-## Delivery partner milestone · 19 December 2026
+## Delivery partner milestone · 20 December 2026
 
 Kanishk's [partner setup and handover](docs/PARTNER_START.md) covers the separate Next.js application on port 3002, FastAPI routes and disposable test setup. Start in [partner-frontend](partner-frontend/) for screens and [partner_availability.py](backend/app/partner_availability.py) for the order rules.
 
 Approved test partners can sign in by email, share location, go online, see ready orders without customer details, reserve one order and release it with a reason before pickup. The dashboard shows recorded earnings, deliveries today and cash held. Registration through the API creates a pending, offline account. Approval still requires the existing admin workflow.
 
-The next milestone is onboarding and document review. The [handover](docs/PARTNER_START.md#next-session) lists the decisions to agree with Akash and Rahul before changing shared data or permissions. Older plans describing multiple simultaneous deliveries and a 200 m handover check differ from the current partner design.
+New applicants can now open [Apply](http://127.0.0.1:3002/apply), save their details, resume by email, submit sample documents and check pending or rejected status. See the [onboarding walkthrough](docs/PARTNER_DAY2.md). Final admin approval of the simplified vehicle record still requires coordination. The [handover](docs/PARTNER_START.md#next-session) lists the decisions to agree with Akash and Rahul before changing shared data or permissions. Older plans describing multiple simultaneous deliveries and a 200 m handover check differ from the current partner design.
 
 ## Customer welcome screen
 
