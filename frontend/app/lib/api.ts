@@ -97,16 +97,31 @@ export const COMMON_PASSWORDS = new Set([
   '11111111', '00000000', 'abcd1234', 'india123', 'welcome1', 'admin123', 'qwertyuiop', '87654321',
 ]);
 
+export type Extra = { name: string; extra_paise: number };
+export type OptionGroup = { name: string; required: boolean; choices: Extra[] };
 export type Dish = {
   _id: string; name: string; restaurant_name: string; price_paise: number;
   food_type: 'veg' | 'egg' | 'non_veg'; category_ids: string[]; in_stock: boolean;
+  description?: string; item_type?: 'meal' | 'combo'; option_groups?: OptionGroup[]; add_ons?: Extra[];
+  combo_meals?: { _id: string; name: string; food_type: Dish['food_type'] }[];
 };
+export type CartLine = { menu_item_id: string; qty: number; choices?: Record<string, string>; add_ons?: string[]; note?: string };
 type Items = { items: Dish[] };
-type Cart = { items: { menu_item_id: string; qty: number }[] };
+type Cart = { items: CartLine[] };
+
+// Shown to the customer only. The server works out the real price when the meal is added.
+export function unitPrice(dish: Dish, choices: Record<string, string> = {}, addOns: string[] = []) {
+  let paise = dish.price_paise;
+  for (const group of dish.option_groups ?? []) paise += group.choices.find(c => c.name === choices[group.name])?.extra_paise ?? 0;
+  for (const extra of dish.add_ons ?? []) if (addOns.includes(extra.name)) paise += extra.extra_paise;
+  return paise;
+}
+
 export const catalogue = {
   home: () => call<Items & { categories: { _id: string; name: string }[] }>('GET', '/customer/home'),
   search: (q: string) => call<Items>('GET', '/customer/search?q=' + encodeURIComponent(q)),
+  meal: (id: string) => call<Dish>('GET', '/customer/meals/' + encodeURIComponent(id)),
   cart: () => call<Cart>('GET', '/customer/cart/current'),
-  add: (menu_item_id: string) => call<Cart>('POST', '/customer/cart/items', { menu_item_id, qty: 1 }),
+  add: (line: CartLine) => call<Cart>('POST', '/customer/cart/items', line),
   clear: () => call('DELETE', '/customer/cart'),
 };

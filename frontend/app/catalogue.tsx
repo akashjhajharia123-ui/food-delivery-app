@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, Search, ShoppingBag, Utensils, X } from 'lucide-react';
 import { Brand } from './brand';
-import { catalogue, type Dish, type User } from './lib/api';
+import { catalogue, unitPrice, type CartLine, type Dish, type User } from './lib/api';
+import { MealSheet } from './meal-sheet';
 import './catalogue.css';
 
 const money = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN');
@@ -21,7 +22,8 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cartError, setCartError] = useState('');
-  const [items, setItems] = useState<{menu_item_id:string;qty:number}[]>([]);
+  const [items, setItems] = useState<CartLine[]>([]);
+  const [open, setOpen] = useState<Dish | null>(null);
   const [busy, setBusy] = useState(true);
   const dialog = useRef<HTMLDialogElement>(null);
   const [retry, setRetry] = useState(0);
@@ -63,14 +65,24 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
   shown.sort((a,b) => Number(b.in_stock)-Number(a.in_stock) ||
     (sort === 'default' ? 0 : (a.price_paise-b.price_paise)*(sort === 'low' ? 1 : -1)));
   const quantity = (id:string) => items.reduce((n,i) => n + (i.menu_item_id === id ? i.qty : 0),0);
-  const lines = Array.from(new Set(items.map(i => i.menu_item_id))).map(id =>
-    ({id, count:quantity(id), dish:menu.find(m => m._id===id)}));
-  const count = lines.reduce((n,l) => n+l.count,0);
+  // Each customized meal is its own cart line, e.g. a Large pizza and a Regular pizza.
+  const lines = items.map((line,key) => ({key, line, dish:menu.find(m => m._id===line.menu_item_id)}));
+  const count = items.reduce((n,i) => n+i.qty,0);
+  const lineTotal = (l:typeof lines[number]) => l.line.qty*unitPrice(l.dish!, l.line.choices, l.line.add_ons);
+  const extras = (l:CartLine) => [...Object.values(l.choices ?? {}), ...(l.add_ons ?? [])].join(', ');
+  const artOf = (m:Dish) => 'art-'+(categories.find(c=>m.category_ids.includes(c._id))?.name || '');
+  const customizable = (m:Dish) => !!(m.option_groups?.length || m.add_ons?.length);
+  async function addLine(line:CartLine) {
+    const res = await catalogue.add(line);
+    if (!res.ok) return res.message;
+    setItems(res.data.items);
+    return null;
+  }
   const reset = () => {setCategory('');setVeg(false);setQuery('');setSort('default');};
   async function update(id?:string) {
     setBusy(true); setCartError('');
     if (id) {
-      const res = await catalogue.add(id);
+      const res = await catalogue.add({menu_item_id:id, qty:1});
       if (res.ok) setItems(res.data.items); else setCartError(res.message);
     } else {
       const res = await catalogue.clear();
@@ -109,24 +121,26 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
       <div className="shop-grid">{shown.map(m=>{
         const cat = categories.find(c=>m.category_ids.includes(c._id))?.name || '';
         return <article key={m._id}>
-          <div className={"dish-art art-"+cat} aria-hidden>{['Pizza','Biryani','Burger'].includes(cat)?null:icons[cat] || (m.name.includes('combo')?'🍕 🍔':'🍽️')}</div>
+          <div className={"dish-art art-"+cat+(m.in_stock?'':' sold-out')} aria-hidden onClick={()=>setOpen(m)}>{['Pizza','Biryani','Burger'].includes(cat)?null:icons[cat] || (m.name.includes('combo')?'🍕 🍔':'🍽️')}</div>
           <div className="dish-info"><small><i className={'food-dot '+m.food_type}/>{types[m.food_type]}</small>
-            <h3>{m.name}</h3><p>{m.restaurant_name}</p></div>
-          <footer><strong>{money(m.price_paise)}</strong>
-            <button disabled={!m.in_stock || busy} onClick={()=>update(m._id)} aria-label={(m.in_stock?'Add ':'Sold out ')+m.name}>
+            <h3><button className="dish-open" onClick={()=>setOpen(m)}>{m.name}</button></h3><p>{m.restaurant_name}</p></div>
+          <footer><span><strong>{money(m.price_paise)}</strong>{customizable(m) && <small>Customisable</small>}</span>
+            <button disabled={!m.in_stock || busy} onClick={()=>customizable(m) ? setOpen(m) : update(m._id)} aria-label={(m.in_stock?'Add ':'Sold out ')+m.name}>
               {!m.in_stock?'Sold out':quantity(m._id)?'Add + ('+quantity(m._id)+')':'Add +'}</button></footer>
         </article>;
       })}</div>}
     <dialog className="basket" ref={dialog} aria-label="Your cart">
       <div><h2>Your cart</h2><button aria-label="Close cart" onClick={()=>dialog.current?.close()}><X/></button></div>
       {!count && <p>Your cart is empty.</p>}
-      {lines.map(l=><div key={l.id}><span>{l.count} × {l.dish?.name || 'Unavailable meal'}</span>
-        {l.dish && <strong>{money(l.count*l.dish.price_paise)}</strong>}</div>)}
+      {lines.map(l=><div key={l.key}><span>{l.line.qty} × {l.dish?.name || 'Unavailable meal'}
+          {extras(l.line) && <small>{extras(l.line)}</small>}{l.line.note && <small>“{l.line.note}”</small>}</span>
+        {l.dish && <strong>{money(lineTotal(l))}</strong>}</div>)}
       {!!count && <>
-        {lines.every(l=>l.dish) && <div><strong>Meal subtotal</strong><strong>{money(lines.reduce((n,l)=>n+l.count*l.dish!.price_paise,0))}</strong></div>}
+        {lines.every(l=>l.dish) && <div><strong>Meal subtotal</strong><strong>{money(lines.reduce((n,l)=>n+lineTotal(l),0))}</strong></div>}
         <button className="link" disabled={busy} onClick={()=>update()}>Clear cart</button></>}
       {cartError && <p role="alert">{cartError}</p>}
       <button className="action primary" onClick={()=>dialog.current?.close()}>Keep browsing <ArrowRight size={17}/></button>
     </dialog>
+    {open && <MealSheet key={open._id} dish={open} art={artOf(open)} onClose={()=>setOpen(null)} onAdd={addLine}/>}
   </main>;
 }

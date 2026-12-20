@@ -55,3 +55,38 @@
 .shop h3{font-size:21px}
 .shop footer button{padding:9px;min-width:74px}
 }
+/* Meal details: a sheet that slides up from the bottom. */
+.dish-art{cursor:pointer}
+.sold-out{filter:grayscale(1);opacity:.75}
+.shop .dish-open{all:unset;cursor:pointer;font:inherit}
+.shop button.dish-open:hover:not(:disabled){background:none;color:var(--saffron)}
+.shop .dish-open:focus-visible{outline:2px solid var(--saffron-bright);outline-offset:3px}
+.shop footer>span{display:flex;flex-direction:column;gap:2px}
+.basket>div>span{display:flex;flex-direction:column;gap:3px}
+.meal-sheet{margin:auto auto 0;width:min(560px,100vw);max-width:100vw;max-height:92vh;padding:0;border-radius:26px 26px 0 0;color:var(--ink);background:white;overflow:auto;animation:sheet-up .28s ease-out}
+.meal-sheet::backdrop{background:#25150780}
+.sheet-handle{position:sticky;top:0;z-index:2;height:22px;margin-bottom:-22px;touch-action:none}
+.sheet-handle::after{content:'';display:block;width:44px;height:5px;margin:9px auto;border-radius:9px;background:#ffffffcc}
+.shop .sheet-close{position:absolute;top:14px;right:14px;z-index:3;padding:8px;background:white;box-shadow:0 2px 8px #0002}
+.sheet-art{aspect-ratio:2;cursor:default}
+.sheet-body{padding:20px 22px 8px;display:flex;flex-direction:column;gap:10px}
+.sheet-body h3{margin-top:0}
+.sheet-body>p{color:var(--muted);font-size:15px;line-height:1.45}
+.sheet-body .sheet-meta{color:var(--ink);font-weight:600}
+.sheet-body .sheet-sold{color:var(--danger);font-weight:600}
+.meal-sheet fieldset{border:1px solid var(--line);border-radius:16px;padding:6px 16px 10px;margin-top:6px}
+.meal-sheet legend{font:700 17px var(--body);padding:0 6px}
+.meal-sheet legend span,.sheet-note span span{font:500 12px var(--body);color:var(--muted);margin-left:6px}
+.meal-sheet fieldset label{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px;cursor:pointer}
+.meal-sheet fieldset label:last-child{border-bottom:0}
+.meal-sheet input{accent-color:var(--saffron);width:18px;height:18px}
+.meal-sheet em{margin-left:auto;font-style:normal;color:var(--muted)}
+.sheet-note{display:flex;flex-direction:column;gap:6px;font-weight:700;margin-top:8px}
+.sheet-note textarea{font:15px var(--body);border:1px solid var(--line);border-radius:12px;padding:10px;resize:vertical}
+.sheet-bar{position:sticky;bottom:0;display:flex;gap:12px;padding:14px 22px 18px;background:white;border-top:1px solid var(--line)}
+.qty{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:40px;padding:2px}
+.shop .qty button{padding:10px;background:none}
+.qty span{min-width:22px;text-align:center;font-weight:700}
+.shop .sheet-add{flex:1;justify-content:center;background:var(--saffron);color:white;font-size:16px}
+@keyframes sheet-up{from{transform:translateY(100%)}to{transform:none}}
+@media(prefers-reduced-motion:reduce){.meal-sheet{animation:none}}
