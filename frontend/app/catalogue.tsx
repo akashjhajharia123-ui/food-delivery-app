@@ -1,11 +1,17 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Minus, Plus, Search, ShoppingBag, Utensils, X } from 'lucide-react';
+import { ArrowRight, Check, Minus, Plus, ReceiptText, Search, ShoppingBag, UserRound, Utensils, X } from 'lucide-react';
 import { Brand } from './brand';
 import { catalogue, unitPrice, type CartLine, type Dish, type User } from './lib/api';
 import { MealSheet } from './meal-sheet';
+import { Checkout } from './customer/checkout';
+import { OrderDetail, OrdersList } from './customer/orders';
+import { Account } from './customer/account';
+
+type View = { name: 'menu' } | { name: 'checkout' } | { name: 'orders' } | { name: 'order'; id: string } | { name: 'account' };
 import './catalogue.css';
+import './customer/customer.css';
 
 const money = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN');
 const types = { veg: 'Veg', non_veg: 'Non-veg', egg: 'Egg' };
@@ -24,6 +30,9 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
   const [cartError, setCartError] = useState('');
   const [items, setItems] = useState<CartLine[]>([]);
   const [open, setOpen] = useState<Dish | null>(null);
+  const [view, setViewState] = useState<View>({ name: 'menu' });
+  const [me, setMe] = useState(user);
+  const setView = (next: View) => { setViewState(next); window.scrollTo(0, 0); };
   const [busy, setBusy] = useState(true);
   const dialog = useRef<HTMLDialogElement>(null);
   const [retry, setRetry] = useState(0);
@@ -96,13 +105,22 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
     }
     setBusy(false);
   }
-  const greeting = user ? user.name ? 'Hi, '+user.name.split(' ')[0] : 'You’re in!' : 'Browsing as guest';
+  const greeting = me ? me.name ? 'Hi, '+me.name.split(' ')[0] : 'You’re in!' : 'Browsing as guest';
   return <main className="shop">
     <header><Brand/><div className="shop-actions">
-      <button onClick={exit}>{user?'Sign out':'Sign in'}</button>
+      {me && <button aria-label="Orders" onClick={()=>setView({name:'orders'})}><ReceiptText size={16}/><span className="hide-sm">Orders</span></button>}
+      {me && <button aria-label="Account" onClick={()=>setView({name:'account'})}><UserRound size={16}/><span className="hide-sm">Account</span></button>}
+      <button onClick={exit}>{me?'Sign out':'Sign in'}</button>
       <button className="bag" onClick={()=>dialog.current?.showModal()}><ShoppingBag size={17}/>Cart <span aria-live="polite">{count}</span></button>
     </div></header>
-    {note && <p role="status" className="notice">{note}</p>}
+    {note && view.name === 'menu' && <p role="status" className="notice">{note}</p>}
+    {view.name === 'checkout' && <Checkout onBack={()=>setView({name:'menu'})}
+      onPlaced={id=>{ setItems([]); setView({name:'order', id}); }}/>}
+    {view.name === 'orders' && <OrdersList onBack={()=>setView({name:'menu'})} onOpen={id=>setView({name:'order', id})}/>}
+    {view.name === 'order' && <OrderDetail key={view.id} id={view.id} onBack={()=>setView({name:'orders'})}/>}
+    {view.name === 'account' && me && <Account user={me} onUser={setMe} onBack={()=>setView({name:'menu'})}
+      onOpenOrder={id=>setView({name:'order', id})}/>}
+    {view.name === 'menu' && <>
     <section className="food-hero">
       <h1>{greeting}</h1>
       <p>What are you<br/>craving today?</p>
@@ -135,6 +153,7 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
               {!m.in_stock?'Sold out':quantity(m._id)?'Add + ('+quantity(m._id)+')':'Add +'}</button></footer>
         </article>;
       })}</div>}
+    </>}
     <dialog className="basket" ref={dialog} aria-label="Your cart">
       <div><h2>Your cart</h2><button aria-label="Close cart" onClick={()=>dialog.current?.close()}><X/></button></div>
       {!count && <p>Your cart is empty.</p>}
@@ -149,7 +168,11 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
         {lines.every(l=>l.dish) && <div><strong>Meal subtotal</strong><strong>{money(lines.reduce((n,l)=>n+lineTotal(l),0))}</strong></div>}
         <button className="link" disabled={busy} onClick={()=>update()}>Clear cart</button></>}
       {cartError && <p role="alert">{cartError}</p>}
-      <button className="action primary" onClick={()=>dialog.current?.close()}>Keep browsing <ArrowRight size={17}/></button>
+      {!!count && (me ? <button className="action primary" disabled={busy || lines.some(l=>!l.dish)}
+          onClick={()=>{dialog.current?.close(); setView({name:'checkout'});}}>Checkout <ArrowRight size={17}/></button>
+        : <><p className="muted">Sign in to place your order. Your cart comes with you.</p>
+          <button className="action primary" onClick={()=>{dialog.current?.close(); exit();}}>Sign in to order <ArrowRight size={17}/></button></>)}
+      <button className={count ? 'link keep' : 'action primary'} onClick={()=>dialog.current?.close()}>Keep browsing{!count && <ArrowRight size={17}/>}</button>
     </dialog>
     {open && <MealSheet key={open._id} dish={open} art={artOf(open)} onClose={()=>setOpen(null)} onAdd={addLine}/>}
   </main>;

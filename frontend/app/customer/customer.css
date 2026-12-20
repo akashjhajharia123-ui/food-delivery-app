@@ -1,0 +1,71 @@
+/* Checkout, orders and account pages. Same tokens as the menu. */
+.page{max-width:680px;margin:8px auto 0;display:flex;flex-direction:column;gap:16px}
+.page h2{font:720 34px/1.1 var(--display);letter-spacing:-.03em}
+.page h3{font:700 18px var(--body);display:flex;align-items:center;gap:8px;margin-bottom:4px}
+.shop .back-link{align-self:flex-start;padding:6px 0;background:none;color:var(--saffron-deep)}
+.shop .link{background:none;color:var(--saffron-deep);padding:6px 0;text-decoration:underline;text-underline-offset:3px}
+.shop .link.danger{color:var(--danger)}
+.shop .link:hover:not(:disabled){background:none;color:var(--saffron)}
+.panel-card{border:1px solid var(--line);border-radius:20px;padding:18px 20px;display:flex;flex-direction:column;gap:10px}
+.panel-card label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:15px}
+.panel-card label>span{font-weight:500;font-size:12px;color:var(--muted)}
+.panel-card label.option>span,.panel-card label.tick{font-size:15px;color:var(--ink);line-height:1.4}
+.panel-card label.option>span small{font-size:13px}
+.panel-card input:not([type=radio]):not([type=checkbox]),.panel-card select,.panel-card textarea{font:15px var(--body);border:1px solid var(--line);border-radius:12px;padding:11px 12px;background:white;color:var(--ink)}
+.panel-card label.option{flex-direction:row;align-items:flex-start;gap:12px;padding:12px;border:1px solid var(--line);border-radius:14px;cursor:pointer;font-weight:400}
+.panel-card label.option:has(input:checked){border-color:var(--saffron);background:var(--soft)}
+.panel-card label.option svg{vertical-align:-3px}
+.panel-card label.tick{flex-direction:row;align-items:center;gap:10px;font-weight:500}
+.page input[type=radio],.page input[type=checkbox]{accent-color:var(--saffron);width:18px;height:18px;flex:none;margin-top:2px}
+.page small,.muted{color:var(--muted);font-size:13px}
+.page small{display:inline}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.shop .chips button{border:1px solid var(--line);background:white;color:var(--ink);min-height:40px}
+.shop .chips button[aria-checked=true]{background:var(--ink);color:white;border-color:var(--ink)}
+.bill-row{display:flex;justify-content:space-between;gap:16px;font-size:15px}
+.bill-row>span:first-child{display:flex;flex-direction:column;gap:2px}
+.bill-row.total{border-top:1px dashed var(--line);padding-top:10px;font-weight:700;font-size:17px}
+.bill-row .credit{color:#18834c}
+.shop .primary-btn{background:var(--saffron);color:white;justify-content:center;font-size:15px;min-height:46px}
+.shop .primary-btn.wide{width:100%;font-size:17px;min-height:54px}
+.shop .secondary-btn{border:1px solid var(--line);background:white;color:var(--ink)}
+.shop .primary-btn:disabled{background:#d9c9bd;opacity:1}
+.sticky-action{position:sticky;bottom:0;background:linear-gradient(#fff0,#fff 25%);padding:18px 0 10px;text-align:center;display:flex;flex-direction:column;gap:6px}
+.notice{background:var(--soft);border-radius:14px;padding:12px 14px}
+p[role=alert].notice{background:#fdecea;color:var(--danger)}
+.address-form{display:flex;flex-direction:column;gap:12px;padding:14px;border:1px dashed var(--line);border-radius:16px}
+.row-end,.row-actions{display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap}
+.row-actions{justify-content:flex-start}
+.address-row,.notice-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.notice-row>span{display:flex;flex-direction:column;gap:2px}
+.notice-row.unread strong::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--saffron);margin-right:6px}
+.inline-form{display:flex;align-items:flex-end;gap:10px}
+.inline-form label{flex:1}
+.balance{font:720 36px var(--display)}
+.order-list{list-style:none;display:flex;flex-direction:column;gap:10px;padding:0}
+.shop .order-card{width:100%;justify-content:space-between;text-align:left;border:1px solid var(--line);border-radius:18px;padding:14px 16px;background:white;color:var(--ink);gap:14px}
+.shop .order-card:hover:not(:disabled){background:var(--soft);color:var(--ink)}
+.order-card>span:first-child{display:flex;flex-direction:column;gap:4px;min-width:0}
+.order-card small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.order-end{display:flex;align-items:center;gap:10px;font-weight:700;flex:none}
+.pill{font:600 12px var(--body);font-style:normal;padding:4px 10px;border-radius:20px;background:var(--soft);color:var(--saffron-deep)}
+.pill.delivered{background:#e8f7e9;color:#18834c}
+.pill.cancelled{background:#f2eeeb;color:var(--muted)}
+.timeline{list-style:none;padding:0;display:flex;flex-direction:column}
+.timeline li{display:flex;gap:12px;padding-bottom:16px;position:relative;color:var(--muted)}
+.timeline li:not(:last-child)::after{content:'';position:absolute;left:10px;top:22px;bottom:2px;width:2px;background:var(--line)}
+.timeline li.done{color:var(--ink)}
+.timeline li.done:not(:last-child)::after{background:var(--saffron)}
+.timeline li>span:last-child{display:flex;flex-direction:column;gap:2px;font-weight:600}
+.timeline .dot{width:22px;height:22px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;flex:none;background:white}
+.timeline li.done .dot{background:var(--saffron);border-color:var(--saffron);color:white}
+.timeline li[aria-current=step]>span:last-child{color:var(--saffron-deep)}
+.partner{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.partner a{color:var(--saffron-deep);font-weight:600;display:inline-flex;gap:4px;align-items:center}
+.otp-note{background:#e8f7e9;border-radius:12px;padding:10px 12px;font-weight:600}
+.cancelled{color:var(--muted)}
+.help-form{display:flex;flex-direction:column;gap:12px}
+.basket .keep{align-self:center;margin-top:10px}
+.basket .muted{margin-top:14px}
+@media(max-width:600px){.shop .order-card{flex-direction:column;align-items:stretch;gap:8px}.order-end{justify-content:space-between}.order-card small{white-space:normal}.hide-sm{display:none}.page h2{font-size:28px}.panel-card{padding:16px}.inline-form{flex-direction:column;align-items:stretch}}
+.shop header button{white-space:nowrap}

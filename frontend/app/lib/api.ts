@@ -126,3 +126,67 @@ export const catalogue = {
   edit: (index: number, menu_item_id: string, qty: number) => call<Cart>('PATCH', '/customer/cart/items/' + index, { menu_item_id, qty }),
   clear: () => call('DELETE', '/customer/cart'),
 };
+
+// ---------- signed-in customer ----------
+export type Address = { _id: string; label: string; line: string; landmark?: string; is_default: boolean;
+  location: { type: 'Point'; coordinates: [number, number] } };
+export type AddressInput = { label: string; line: string; landmark: string; latitude: number; longitude: number; make_default?: boolean };
+export type Bill = { items_paise: number; packaging_paise: number; delivery_fee_paise: number; platform_fee_paise: number; gst_paise: number; total_paise: number };
+export type OrderLine = CartLine & { name: string; price_paise: number; line_total_paise: number; food_type: Dish['food_type'] };
+export type Checkout = { items: OrderLine[]; bill: Bill; tip_paise: number; payable_paise: number; distance_km: number;
+  wallet_balance_paise: number; wallet_enough: boolean; address: Address };
+export type CheckoutChoice = { address_id: string; payment_method: 'cod' | 'wallet'; tip_paise: number; instructions: string; no_cutlery: boolean };
+export type OrderStatus = 'placed' | 'accepted' | 'preparing' | 'ready' | 'picked_up' | 'delivered' | 'cancelled';
+export type OrderSummary = { _id: string; order_no: string; status: OrderStatus; created_at: string; total_paise: number; items: string[]; payment_method: 'cod' | 'wallet' };
+export type Complaint = { _id: string; ticket_no: string; type: string; status: 'open' | 'solved' | 'rejected'; description?: string;
+  created_at?: string; decision?: { action: string; refund_paise?: number; note?: string } };
+export type Order = { _id: string; order_no: string; status: OrderStatus; created_at: string; items: OrderLine[]; bill: Bill; tip_paise: number;
+  payment: { method: 'cod' | 'wallet'; wallet_used_paise: number; to_collect_paise: number; status: string };
+  address: Omit<Address, '_id' | 'is_default'>; instructions: string; no_cutlery: boolean; prep_time_min?: number;
+  status_history: { status: OrderStatus; at: string; event?: string }[]; cancel_reason?: string; refund_paise?: number;
+  can_cancel: boolean; complaint_open_until: string | null; partner?: { name: string | null; phone: string | null };
+  delivery_message?: string; complaints: Complaint[] };
+export type WalletEntry = { _id: string; type: 'credit' | 'debit'; amount_paise: number; reason: string; balance_after_paise: number; created_at: string; note?: string };
+export type Notice = { _id: string; title: string; body: string; read: boolean; created_at: string; order_id?: string };
+export type DeletionRequest = { status: 'pending' | 'in_review' | 'completed' | 'rejected'; due_at: string; created_at: string } | null;
+
+export const account = {
+  addresses: () => call<Address[]>('GET', '/customer/addresses'),
+  addAddress: (a: AddressInput) => call<Address[]>('POST', '/customer/addresses', a),
+  editAddress: (id: string, a: AddressInput) => call<Address[]>('PATCH', '/customer/addresses/' + id, a),
+  makeDefault: (id: string) => call<Address[]>('POST', '/customer/addresses/' + id + '/default'),
+  deleteAddress: (id: string) => call<Address[]>('DELETE', '/customer/addresses/' + id),
+  preview: (c: CheckoutChoice) => call<Checkout>('POST', '/customer/checkout/preview', c),
+  placeOrder: (c: CheckoutChoice, expected_total_paise: number, key: string) =>
+    call<{ order: Order; replayed: boolean }>('POST', '/customer/orders', { ...c, expected_total_paise }, key),
+  orders: () => call<{ active: OrderSummary[]; past: OrderSummary[] }>('GET', '/customer/orders'),
+  order: (id: string) => call<Order>('GET', '/customer/orders/' + id),
+  cancel: (id: string, reason: string) => call<{ status: string; refund_paise: number }>('POST', '/customer/orders/' + id + '/cancel', { reason }),
+  complain: (order_id: string, type: string, description: string) => call<Complaint>('POST', '/customer/complaints', { order_id, type, description }),
+  wallet: () => call<{ balance_paise: number; transactions: WalletEntry[] }>('GET', '/customer/wallet'),
+  notices: () => call<{ unread: number; items: Notice[] }>('GET', '/customer/notifications'),
+  readNotices: () => call<{ unread: number }>('POST', '/customer/notifications/read'),
+  saveName: (name: string) => call<{ user: User }>('PATCH', '/customer/profile', { name }),
+  exportData: () => call<Record<string, unknown>>('GET', '/customer/account/export'),
+  deletion: () => call<DeletionRequest>('GET', '/customer/account/deletion'),
+  requestDeletion: () => call<DeletionRequest>('POST', '/customer/account/deletion'),
+};
+
+// Demo delivery areas around the Powai kitchen. Picking an area gives the map point; there is no map pin in this demo.
+export const AREAS = [
+  { name: 'Powai – Hiranandani Gardens', lat: 19.1197, lng: 72.9052 },
+  { name: 'Powai – IIT Bombay', lat: 19.1334, lng: 72.9133 },
+  { name: 'Chandivali', lat: 19.1105, lng: 72.8977 },
+  { name: 'Saki Naka', lat: 19.1030, lng: 72.8880 },
+  { name: 'Kanjurmarg', lat: 19.1290, lng: 72.9310 },
+  { name: 'Vikhroli', lat: 19.1110, lng: 72.9280 },
+  { name: 'Ghatkopar', lat: 19.0860, lng: 72.9081 },
+  { name: 'Andheri East', lat: 19.1136, lng: 72.8697 },
+  { name: 'Bhandup', lat: 19.1440, lng: 72.9370 },
+  { name: 'Mulund', lat: 19.1726, lng: 72.9425 },
+];
+export const money = (paise: number) => '₹' + (paise / 100).toLocaleString('en-IN', paise % 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {});
+// The server stores times in UTC but sends them without a time zone; read them as UTC.
+export const showTime = (iso: string) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z')
+  .toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+export const parseTime = (iso: string) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z');
