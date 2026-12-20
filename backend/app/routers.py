@@ -124,16 +124,8 @@ async def login(payload: LoginRequest, request: Request, response: Response):
     if user["role"] == "admin":
         await record_audit(user, "auth.login", "user", user["_id"], after={"role": user["role"]})
 
-    guest_id = request.cookies.get("guest_id")
-    if guest_id and user["role"] == "customer":
-        guest = await db.carts.find_one({"guest_id": guest_id})
-        if guest:
-            existing = await db.carts.find_one({"user_id": user["_id"]})
-            items = (existing or {}).get("items", []) + guest.get("items", [])
-            await db.carts.update_one({"user_id": user["_id"]}, {"$set": {"items": items, "updated_at": now},
-                "$setOnInsert": {"created_at": now}}, upsert=True)
-            await db.carts.delete_one({"_id": guest["_id"]})
-        response.delete_cookie("guest_id", path="/")
+    if user["role"] == "customer":
+        await merge_guest_cart(user["_id"], request.cookies.get("guest_id"), response)
     return {"user": public_user(user)}
 
 
