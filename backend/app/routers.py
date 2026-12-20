@@ -223,6 +223,20 @@ async def list_meals(category: str | None = None):
     return document(await get_db().menu_items.find(query).sort("name", 1).to_list(None))
 
 
+@browse.get("/meals/{meal_id}")
+async def meal_details(meal_id: str):
+    # Full details for one meal: options, add-ons and, for a combo, the meals inside it.
+    db = get_db()
+    meal = await db.menu_items.find_one({"_id": oid(meal_id), "deleted": {"$ne": True}})
+    if not meal:
+        raise HTTPException(404, "Meal not found")
+    if meal.get("item_type") == "combo":
+        parts = await db.menu_items.find({"_id": {"$in": meal.get("item_ids", [])}},
+                                         {"name": 1, "food_type": 1, "restaurant_name": 1}).to_list(20)
+        meal["combo_meals"] = parts
+    return document(meal)
+
+
 @browse.get("/search")
 async def search(q: str = Query(min_length=2, max_length=100)):
     # Reading results never saves history; saving recent searches gets its own endpoint later.
@@ -279,6 +293,33 @@ async def cart_current(response: Response, guest_id: str | None = Cookie(default
     return document(cart) if cart else {"items": [], "restaurant_name": None}
 
 
+def check_customization(item: dict, choices: dict[str, str], add_ons: list[str]) -> int:
+    """Reject choices the meal does not offer and return the price of one customized meal in paise."""
+    groups = {g["name"]: g for g in item.get("option_groups", [])}
+    unknown = set(choices) - set(groups)
+    if unknown:
+        raise HTTPException(422, f"Unknown option: {sorted(unknown)[0]}")
+    price = item["price_paise"]
+    for name, group in groups.items():
+        picked = choices.get(name)
+        if picked is None:
+            if group.get("required"):
+                raise HTTPException(422, f"Choose {name}")
+            continue
+        choice = next((c for c in group.get("choices", []) if c["name"] == picked), None)
+        if not choice:
+            raise HTTPException(422, f"{picked} is not a {name} option")
+        price += choice["extra_paise"]
+    if len(set(add_ons)) != len(add_ons):
+        raise HTTPException(422, "Each add-on can be picked once")
+    extras = {a["name"]: a["extra_paise"] for a in item.get("add_ons", [])}
+    for name in add_ons:
+        if name not in extras:
+            raise HTTPException(422, f"Unknown add-on: {name}")
+        price += extras[name]
+    return price
+
+
 @router.post("/customer/cart/items")
 async def add_cart_item(payload: CartItemInput, response: Response, guest_id: str | None = Cookie(default=None), access_token: str | None = Cookie(default=None)):
     db = get_db(); user = None
@@ -295,12 +336,13 @@ async def add_cart_item(payload: CartItemInput, response: Response, guest_id: st
     item_id = oid(payload.menu_item_id)
     item = await db.menu_items.find_one({"_id": item_id, "in_stock": True, "deleted": {"$ne": True}})
     if not item: raise HTTPException(404, "Dish is unavailable")
+    unit_price = check_customization(item, payload.choices, payload.add_ons)
     entry = {"menu_item_id": item_id, "qty": payload.qty, "choices": payload.choices,
              "add_ons": payload.add_ons, "note": payload.note or ""}
     cart = await db.carts.find_one_and_update(owner, {
         "$push": {"items": entry}, "$set": {"updated_at": utcnow()},
         "$setOnInsert": {"created_at": utcnow()}}, upsert=True, return_document=ReturnDocument.AFTER)
-    return {"ok": True, "items": document(cart["items"])}
+    return {"ok": True, "unit_price_paise": unit_price, "items": document(cart["items"])}
 
 
 @router.delete("/customer/cart")

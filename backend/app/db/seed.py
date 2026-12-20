@@ -28,6 +28,30 @@ MEALS = [
     ("Egg Hakka Noodles", "Wok Street", "Chinese", "Noodles", 17900, "egg", True),
     ("Gulab Jamun (2 pcs)", "Sweet Corner", "North Indian", "Desserts", 7900, "veg", False),
 ]
+
+def size(*options):
+    return {"name": "Size", "required": True, "choices": [{"name": n, "extra_paise": p} for n, p in options]}
+
+
+def extra(name, paise):
+    return {"name": name, "extra_paise": paise}
+
+
+# Descriptions, sizes and add-ons for a few meals, so the meal details screen has real choices to show.
+DETAILS = {
+    "Margherita Pizza": {"description": "Tomato sauce, fresh mozzarella and basil on a thin crust.",
+                         "option_groups": [size(("Regular 7 inch", 0), ("Medium 10 inch", 12000), ("Large 12 inch", 22000)),
+                                           {"name": "Crust", "required": False, "choices": [extra("Thin", 0), extra("Cheese burst", 9900)]}],
+                         "add_ons": [extra("Extra cheese", 4000), extra("Jalapeños", 3000), extra("Olives", 3000)]},
+    "Chicken Biryani": {"description": "Slow-cooked dum biryani with tender chicken, served with raita.",
+                        "option_groups": [size(("Half", 0), ("Full", 14000))],
+                        "add_ons": [extra("Extra raita", 2000), extra("Boiled egg", 2500), extra("Salan", 3000)]},
+    "Classic Cheeseburger": {"description": "Grilled chicken patty, cheddar, lettuce and house sauce.",
+                             "option_groups": [{"name": "Spice level", "required": True, "choices": [extra("Mild", 0), extra("Medium", 0), extra("Hot", 0)]}],
+                             "add_ons": [extra("Extra patty", 7000), extra("Fries", 6000), extra("Cold drink", 5000)]},
+    "Masala Dosa": {"description": "Crisp dosa with spiced potato filling, sambar and coconut chutney.",
+                    "option_groups": [], "add_ons": [extra("Extra chutney", 1500), extra("Butter", 2000)]},
+}
 COMBO = ("Pizza and burger combo", "Basil & Brick", ["Margherita Pizza", "Aloo Tikki Burger"], 32900)
 
 
@@ -56,7 +80,8 @@ async def seed() -> dict:
     for name, label, cuisine, category, price, food_type, in_stock in MEALS:
         doc = await upsert(db.menu_items, {"name": name, "restaurant_name": label}, {
             "item_type": "meal", "cuisine_id": cuisines[cuisine], "category_ids": [categories[category]],
-            "price_paise": price, "food_type": food_type, "in_stock": in_stock, "deleted": False})
+            "price_paise": price, "food_type": food_type, "in_stock": in_stock, "deleted": False,
+            **DETAILS.get(name, {})})
         meals[name] = doc
     name, label, parts, price = COMBO
     members = [meals[part] for part in parts]
