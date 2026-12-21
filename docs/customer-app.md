@@ -178,7 +178,8 @@ The browser test creates a test customer and order in whatever database the back
 ## 10. Notes for Rahul and Kanishk (shared parts, nothing changed)
 
 **Kanishk (partner):**
-- `partner_pickup` in `routers.py` uses `customer_user["email"]`. Mobile-only customers have no email, so picking up their order will crash. The delivery code message should go to the customer's phone, or be written with `to` = phone, and still with `order_id`. The customer page shows the newest `sms` message for the order whatever `to` says.
+- **Fixed on 21 Dec (in this PR):** `partner_pickup` used `customer_user["email"]`, which crashed for mobile-only customers *after* the order was already marked picked up, so no delivery code was ever sent. It also never set `otp_attempts`, so delivery's `otp_attempts < 5` check could never pass. Now one update sets the status, the code's hash and `otp_attempts: 0`. The code goes to the gift recipient's phone, otherwise the customer's phone, otherwise their email. The test `backend/tests/test_full_delivery.py` runs the real chain (customer → admin accept/prepare/ready → partner claim, pickup, deliver with the code) with no simulated steps.
+- Partner sign-up on `main` saves `partner.vehicle: {}`, which the database rejects. Your PR #3 already removes it.
 - `order.tip_paise` is the customer's tip for the partner. It isn't in `bill.total_paise`.
 
 **Rahul (admin):**

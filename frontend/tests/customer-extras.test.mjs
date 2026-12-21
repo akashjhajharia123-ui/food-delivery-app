@@ -34,7 +34,8 @@ test('customer extras', async t => {
   await button('Veg only').click();
   await page.reload();
   await button('Explore as guest').click();
-  assert.equal(await button('Veg only').getAttribute('aria-pressed'), 'true');
+  // The saved choice is restored just after the menu loads, so wait for it instead of checking at once.
+  await page.locator('button[aria-pressed="true"]', { hasText: 'Veg only' }).waitFor();
   await button('Veg only').click();
 
   // Sign in with the demo inbox.

@@ -533,18 +533,29 @@ async def partner_accept(order_id: str, user: dict = Depends(require_role("partn
 
 @partner.post("/orders/{order_id}/picked-up")
 async def partner_pickup(order_id: str, user: dict = Depends(require_role("partner"))):
-    db = get_db(); order = await db.orders.find_one({"_id": oid(order_id), "partner_id": user["_id"], "status": "ready"})
+    """Pick up a ready order: create the delivery code and send it, then the order is on its way.
+
+    The code goes to whoever receives the food: the gift recipient if there is one, otherwise the
+    customer's mobile (or email for email-only accounts). The status, the code's hash and the
+    attempt counter are saved in one update, so an order is never "picked up" without a code."""
+    db = get_db()
+    order = await db.orders.find_one({"_id": oid(order_id), "partner_id": user["_id"], "status": "ready"})
     if not order: raise HTTPException(409, "Order is not ready for pickup")
-    updated = await db.orders.update_one({"_id": order["_id"], "partner_id": user["_id"], "status": "ready"}, {"$set": {"status": "picked_up", "updated_at": utcnow()}, "$push": {"status_history": {"status": "picked_up", "at": utcnow(), "by_user_id": user["_id"], "by_role": "partner"}}})
-    if not updated.modified_count: raise HTTPException(409, "Order status changed")
-    customer_user = await db.users.find_one({"_id": order["customer_id"]})
-    await write_fake_message("sms", customer_user["email"], "Delivery OTP", f"Your delivery code for order {order['order_no']} is {order['delivery_otp_hash'][:0]}", order_id=order["_id"])
-    # Recover the one-time code by creating a new encrypted message and updating its content is not possible
-    # from a hash. The OTP is therefore generated and encrypted at pickup; the matching hash is rotated atomically.
+    customer_user = await db.users.find_one({"_id": order["customer_id"]}, {"phone": 1, "email": 1})
+    to = (order.get("recipient") or {}).get("phone") or (customer_user or {}).get("phone") or (customer_user or {}).get("email")
+    if not to: raise HTTPException(409, "The customer has no phone or email for the delivery code")
     otp = f"{secrets.randbelow(1000000):06d}"
-    await db.orders.update_one({"_id": order["_id"], "partner_id": user["_id"]}, {"$set": {"delivery_otp_hash": hashlib.sha256(otp.encode()).hexdigest()}})
-    await db.fake_outbox.update_one({"order_id": order["_id"], "to": customer_user["email"], "channel": "sms"}, {"$set": {"body": protect_text(f"Your delivery code for order {order['order_no']} is {otp}")}})
-    await notify(order["customer_id"], "Your order is on the way", f"Order {order['order_no']} is picked up. The OTP is in your delivery message.")
+    now = utcnow()
+    updated = await db.orders.update_one(
+        {"_id": order["_id"], "partner_id": user["_id"], "status": "ready"},
+        {"$set": {"status": "picked_up", "delivery_otp_hash": hashlib.sha256(otp.encode()).hexdigest(),
+                  "otp_attempts": 0, "otp_locked": False, "updated_at": now},
+         "$push": {"status_history": {"status": "picked_up", "at": now, "by_user_id": user["_id"], "by_role": "partner"}}})
+    if not updated.modified_count: raise HTTPException(409, "Order status changed")
+    await write_fake_message("sms", to, "Delivery code",
+                             f"Your delivery code for order {order['order_no']} is {otp}. Share it with the rider only when you get your food.",
+                             order_id=order["_id"])
+    await notify(order["customer_id"], "Your order is on the way", f"Order {order['order_no']} is picked up. The delivery code is on the order page.")
     return {"status": "picked_up"}
 
 
