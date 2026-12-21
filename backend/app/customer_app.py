@@ -4,14 +4,16 @@ Uses the shared collections and order statuses exactly as they are (placed → a
 ready → picked_up → delivered, or cancelled). Admin and partner routes live elsewhere.
 """
 import math
+import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import UUID
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
+from gridfs import AsyncGridFSBucket
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.admin_operations import atomic, balance_change, order_money
 from app.core.deps import public_user, require_role
@@ -19,7 +21,8 @@ from app.core.responses import EnvelopeRoute
 from app.core.secure_fields import reveal_text
 from app.core.serialization import document
 from app.db.mongo import get_db
-from app.routers import check_customization, combo_parts_available, new_doc, oid, utcnow
+from app.routers import (check_customization, combo_parts_available, new_doc, oid, put_line_in_cart, utcnow,
+                         write_fake_message)
 
 customer_app = APIRouter(prefix="/customer", route_class=EnvelopeRoute)
 Customer = Depends(require_role("customer"))
@@ -128,6 +131,25 @@ async def delete_address(address_id: str, user: dict = Customer):
 
 # ---------- checkout ----------
 
+def indian_mobile(value: str) -> str:
+    digits = re.sub(r"[\s-]", "", value)
+    digits = digits[3:] if digits.startswith("+91") else digits
+    if not re.fullmatch(r"[6-9][0-9]{9}", digits):
+        raise ValueError("Enter a 10-digit Indian mobile number")
+    return "+91" + digits
+
+
+class Recipient(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=60)
+    phone: str
+
+    @field_validator("phone")
+    @classmethod
+    def phone_ok(cls, value: str) -> str:
+        return indian_mobile(value)
+
+
 class CheckoutInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     address_id: str
@@ -135,6 +157,32 @@ class CheckoutInput(BaseModel):
     tip_paise: int = Field(default=0, ge=0, le=50000)
     instructions: str = Field(default="", max_length=300)
     no_cutlery: bool = False
+    allergy_note: str = Field(default="", max_length=200)
+    scheduled_for: datetime | None = None          # deliver later; None = as soon as possible
+    recipient: Recipient | None = None            # someone else receives the food
+    save_recipient: bool = False
+    gift_message: str = Field(default="", max_length=200)
+    hide_prices: bool = False                     # the recipient's copy shows no prices
+    leave_at_door: bool = False                   # prepaid only; the handover code is still needed
+
+
+def check_extras(payload: CheckoutInput) -> datetime | None:
+    """Rules for the optional checkout choices. Returns the scheduled time in UTC, if any."""
+    if payload.leave_at_door and payload.payment_method != "wallet":
+        raise HTTPException(422, "Leave at the door works only for prepaid (wallet) orders.")
+    if (payload.gift_message.strip() or payload.hide_prices) and not payload.recipient:
+        raise HTTPException(422, "Add the recipient's name and phone for a gift order.")
+    when = payload.scheduled_for
+    if when is None:
+        return None
+    when = (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+    now = datetime.now(timezone.utc)
+    if not now + timedelta(minutes=45) <= when <= now + timedelta(days=2):
+        raise HTTPException(422, "Schedule between 45 minutes and 2 days from now.")
+    local = when + timedelta(hours=5, minutes=30)       # the kitchen runs on India time
+    if not 11 <= local.hour < 23:
+        raise HTTPException(422, "The kitchen delivers between 11 am and 11 pm.")
+    return when.replace(tzinfo=None)
 
 
 class PlaceOrderInput(CheckoutInput):
@@ -193,6 +241,7 @@ def checkout_out(data: dict) -> dict:
 
 @customer_app.post("/checkout/preview")
 async def checkout_preview(payload: CheckoutInput, user: dict = Customer):
+    check_extras(payload)
     return checkout_out(await build_checkout(user, payload))
 
 
@@ -203,6 +252,7 @@ async def place_order(payload: PlaceOrderInput, user: dict = Customer,
     if not (user.get("name") or "").strip():
         raise HTTPException(422, "Add your name in Account before ordering.")
     db, key = get_db(), str(idempotency_key)
+    scheduled = check_extras(payload)
 
     async def work(session):
         # Same key again (a retry after a slow network): return the order we already made.
@@ -231,18 +281,33 @@ async def place_order(payload: PlaceOrderInput, user: dict = Customer,
             pickup_address=(await pickup_point())["default_pickup_address"],
             address={k: data["address"][k] for k in ("label", "line", "landmark", "location") if k in data["address"]},
             instructions=payload.instructions.strip(), no_cutlery=payload.no_cutlery, status="placed",
+            allergy_note=payload.allergy_note.strip(), scheduled_for=scheduled, leave_at_door=payload.leave_at_door,
+            recipient=payload.recipient.model_dump() if payload.recipient else None,
+            gift_message=payload.gift_message.strip(), hide_prices=payload.hide_prices,
             status_history=[{"status": "placed", "at": now, "by_user_id": user["_id"], "event": "Order placed"}])
         await db.orders.insert_one(order, session=session)
         # Deleting the exact cart we priced makes a second, simultaneous order attempt fail.
         removed = await db.carts.delete_one({"_id": data["cart"]["_id"], "items": data["cart"]["items"]}, session=session)
         if not removed.deleted_count:
             raise HTTPException(409, "Your cart changed. Check it and try again.")
+        if payload.recipient and payload.save_recipient:
+            await db.users.update_one({"_id": user["_id"]}, {"$pull": {"saved_recipients": {"phone": payload.recipient.phone}}}, session=session)
+            await db.users.update_one({"_id": user["_id"]}, {"$push": {"saved_recipients": {
+                "$each": [payload.recipient.model_dump()], "$position": 0, "$slice": 5}}}, session=session)
+        when_text = f" for {(scheduled + timedelta(hours=5, minutes=30)):%d %b, %I:%M %p}" if scheduled else ""
         await db.notifications.insert_one(new_doc(user_id=user["_id"], type="order_status", title="Order placed",
-                                                  body=f"Order {order_no} is waiting for the kitchen to accept it.",
+                                                  body=f"Order {order_no}{when_text} is waiting for the kitchen to accept it.",
                                                   order_id=order_id, link=f"/orders/{order_id}", read=False), session=session)
         return {"order": document(order), "replayed": False}
 
-    return await atomic(work)
+    result = await atomic(work)
+    if payload.recipient and not result["replayed"]:
+        # Demo tracking message to the person receiving the food (simulated SMS, never sent for real).
+        gift = f' Message: "{payload.gift_message.strip()}"' if payload.gift_message.strip() else ""
+        await write_fake_message("sms", payload.recipient.phone, "Food is on its way to you",
+                                 f"{user.get('name') or 'Someone'} ordered food for you on Bitezy (order {result['order']['order_no']}).{gift}",
+                                 order_id=ObjectId(result["order"]["_id"]))
+    return result
 
 
 # ---------- orders ----------
@@ -254,10 +319,23 @@ def order_summary(order: dict) -> dict:
 
 
 @customer_app.get("/orders")
-async def my_orders(user: dict = Customer):
-    orders = await get_db().orders.find({"customer_id": user["_id"]}).sort("created_at", -1).limit(100).to_list(100)
+async def my_orders(user: dict = Customer, restaurant: str | None = Query(default=None, max_length=60),
+                    from_date: datetime | None = Query(default=None, alias="from"), to_date: datetime | None = Query(default=None, alias="to")):
+    """Order history. Filter by a restaurant label and/or dates (from and to are inclusive days)."""
+    db = get_db()
+    query: dict = {"customer_id": user["_id"]}
+    if restaurant:
+        query["items.restaurant_name"] = restaurant
+    if from_date or to_date:
+        query["created_at"] = {}
+        if from_date:
+            query["created_at"]["$gte"] = from_date.replace(tzinfo=None)
+        if to_date:
+            query["created_at"]["$lt"] = to_date.replace(tzinfo=None) + timedelta(days=1)
+    orders = await db.orders.find(query).sort("created_at", -1).limit(100).to_list(100)
+    labels = sorted(await db.orders.distinct("items.restaurant_name", {"customer_id": user["_id"]}))
     return {"active": [order_summary(o) for o in orders if o["status"] in ACTIVE],
-            "past": [order_summary(o) for o in orders if o["status"] not in ACTIVE]}
+            "past": [order_summary(o) for o in orders if o["status"] not in ACTIVE], "restaurants": labels}
 
 
 @customer_app.get("/orders/{order_id}")
@@ -268,6 +346,10 @@ async def my_order(order_id: str, user: dict = Customer):
         raise HTTPException(404, "Order not found.")
     result = document({k: v for k, v in order.items() if k not in ("client_key", "quoted_earnings_paise", "quoted_rates")})
     result["can_cancel"] = order["status"] == "placed"
+    result["can_review_food"] = order["status"] == "delivered" and "food_review" not in order
+    result["can_review_partner"] = order["status"] == "delivered" and bool(order.get("partner_id")) and "partner_review" not in order
+    ended = finished_at(order, order["status"]) if order["status"] in ("delivered", "cancelled") else None
+    result["dispute_open_until"] = (ended + timedelta(days=30)).isoformat() if ended else None
     delivered = next((h["at"] for h in reversed(order.get("status_history", [])) if h["status"] == "delivered"), None)
     result["complaint_open_until"] = (delivered + timedelta(hours=2)).isoformat() if delivered else None
     # The partner's name and phone are shown only while the order is on its way.
@@ -278,7 +360,7 @@ async def my_order(order_id: str, user: dict = Customer):
         if message and message.get("encrypted"):
             result["delivery_message"] = reveal_text(message["body"])
     result["complaints"] = document(await db.complaints.find({"order_id": order["_id"], "raised_by": user["_id"]},
-                                                             {"ticket_no": 1, "status": 1, "type": 1, "decision": 1}).to_list(20))
+                                                             {"ticket_no": 1, "status": 1, "type": 1, "decision": 1, "photo_file_ids": 1}).to_list(20))
     return result
 
 
@@ -351,22 +433,35 @@ async def read_notifications(user: dict = Customer):
 class ComplaintInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     order_id: str
-    type: Literal["missing_item", "wrong_item", "quality", "late", "partner_conduct", "other"]
+    type: Literal["missing_item", "wrong_item", "quality", "late", "partner_conduct", "payment", "other"]
     description: str = Field(min_length=10, max_length=1000)
+
+
+def finished_at(order: dict, status: str):
+    return next((h["at"] for h in reversed(order.get("status_history", [])) if h["status"] == status), None)
 
 
 @customer_app.post("/complaints", status_code=201)
 async def raise_complaint(payload: ComplaintInput, user: dict = Customer):
+    """Food and delivery problems: within 2 hours of delivery. Payment disputes: within 30 days."""
     db = get_db()
     order = await db.orders.find_one({"_id": oid(payload.order_id), "customer_id": user["_id"]})
     if not order:
         raise HTTPException(404, "Order not found.")
-    delivered = next((h["at"] for h in reversed(order.get("status_history", [])) if h["status"] == "delivered"), None)
-    if order["status"] != "delivered" or not delivered:
-        raise HTTPException(409, "You can report a problem after the order is delivered.")
-    config = await db.settings.find_one({"_id": "platform"}) or {}
-    if utcnow() - delivered.replace(tzinfo=utcnow().tzinfo) > timedelta(hours=int(config.get("complaint_window_hrs", 2))):
-        raise HTTPException(409, "Problems must be reported within 2 hours of delivery.")
+    now = utcnow().replace(tzinfo=None)
+    if payload.type == "payment":
+        ended = finished_at(order, order["status"]) if order["status"] in ("delivered", "cancelled") else None
+        if not ended:
+            raise HTTPException(409, "You can dispute a payment once the order is delivered or cancelled.")
+        if now - ended.replace(tzinfo=None) > timedelta(days=30):
+            raise HTTPException(409, "Payment disputes must be raised within 30 days.")
+    else:
+        delivered = finished_at(order, "delivered")
+        if order["status"] != "delivered" or not delivered:
+            raise HTTPException(409, "You can report a problem after the order is delivered.")
+        config = await db.settings.find_one({"_id": "platform"}) or {}
+        if now - delivered.replace(tzinfo=None) > timedelta(hours=int(config.get("complaint_window_hrs", 2))):
+            raise HTTPException(409, "Problems must be reported within 2 hours of delivery. For a payment issue, choose Payment.")
     if await db.complaints.find_one({"order_id": order["_id"], "raised_by": user["_id"], "status": "open"}):
         raise HTTPException(409, "You already have an open report for this order.")
     complaint = new_doc(ticket_no=f"HELP-{utcnow():%y%m%d}-{secrets.token_hex(3).upper()}", order_id=order["_id"],
@@ -374,6 +469,40 @@ async def raise_complaint(payload: ComplaintInput, user: dict = Customer):
                         description=payload.description.strip(), photo_file_ids=[], status="open")
     complaint["_id"] = (await db.complaints.insert_one(complaint)).inserted_id
     return document(complaint)
+
+
+@customer_app.post("/complaints/{complaint_id}/photos", status_code=201)
+async def add_complaint_photo(complaint_id: str, file: UploadFile = File(...), user: dict = Customer):
+    """Attach up to 3 photos (PNG or JPEG, 5 MB each) to your own open report. Only the admin can view them."""
+    db = get_db()
+    complaint = await db.complaints.find_one({"_id": oid(complaint_id), "raised_by": user["_id"], "status": "open"})
+    if not complaint:
+        raise HTTPException(404, "Open report not found.")
+    if len(complaint.get("photo_file_ids", [])) >= 3:
+        raise HTTPException(409, "You can add up to 3 photos.")
+    raw = await file.read(5 * 1024 * 1024 + 1)
+    if not raw or len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(413, "Choose an image up to 5 MB.")
+    # Trust the file's first bytes, not its name or the browser's label.
+    mime = "image/png" if raw.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg" if raw.startswith(b"\xff\xd8\xff") else None
+    if not mime:
+        raise HTTPException(415, "Choose a PNG or JPEG photo.")
+    metadata = {"kind": "complaint_photo", "owner_id": user["_id"], "private": True}
+    filename = f"complaint-{secrets.token_hex(12)}.{'png' if mime == 'image/png' else 'jpg'}"
+    grid_id = await AsyncGridFSBucket(db).upload_from_stream(filename, raw, metadata={**metadata, "contentType": mime})
+    file_id = ObjectId()
+
+    async def link(session):
+        added = await db.complaints.update_one(
+            {"_id": complaint["_id"], "status": "open", "photo_file_ids.2": {"$exists": False}},
+            {"$push": {"photo_file_ids": file_id}, "$set": {"updated_at": utcnow()}}, session=session)
+        if not added.modified_count:
+            raise HTTPException(409, "The report changed or already has 3 photos.")
+        await db.files.insert_one(new_doc(_id=file_id, filename=filename, contentType=mime, length=len(raw),
+                                          metadata=metadata, gridfs_id=grid_id), session=session)
+        return {"photos": len(complaint.get("photo_file_ids", [])) + 1}
+
+    return await atomic(link)
 
 
 @customer_app.get("/complaints")
@@ -392,6 +521,9 @@ async def export_my_data(user: dict = Customer):
     return {
         "exported_at": utcnow().isoformat(),
         "profile": {**public_user(user), "addresses": addresses_out(user), "wallet_balance_paise": int(user.get("wallet_balance_paise", 0)),
+                    "veg_mode": bool(user.get("veg_mode")), "recent_searches": document(user.get("recent_searches", [])),
+                    "favourite_meal_ids": document(user.get("favourite_meal_ids", [])),
+                    "saved_recipients": user.get("saved_recipients", []),
                     "created_at": document(user.get("created_at"))},
         "orders": document(await db.orders.find({"customer_id": me}, hide).sort("created_at", -1).to_list(None)),
         "wallet_transactions": document(await db.wallet_transactions.find({"user_id": me}, {"idempotency_key": 0}).to_list(None)),
@@ -418,3 +550,141 @@ async def request_deletion(user: dict = Customer):
     request = new_doc(user_id=user["_id"], type="delete", status="pending", due_at=utcnow() + timedelta(days=30))
     request["_id"] = (await db.data_requests.insert_one(request)).inserted_id
     return document(request)
+
+
+# ---------- reorder and tax invoice ----------
+
+@customer_app.post("/orders/{order_id}/reorder")
+async def reorder(order_id: str, user: dict = Customer):
+    """Put the meals from a past order back in the cart, with the same choices. Unavailable ones are skipped."""
+    db = get_db()
+    order = await db.orders.find_one({"_id": oid(order_id), "customer_id": user["_id"]})
+    if not order:
+        raise HTTPException(404, "Order not found.")
+    owner, added, skipped = {"user_id": user["_id"]}, [], []
+    for line in order["items"]:
+        dish = await db.menu_items.find_one({"_id": line["menu_item_id"], "in_stock": True, "deleted": {"$ne": True}})
+        try:
+            if not dish or (dish.get("item_type") == "combo" and not await combo_parts_available(db, dish)):
+                raise HTTPException(409, "sold out")
+            check_customization(dish, line.get("choices") or {}, line.get("add_ons") or [])
+            await put_line_in_cart(db, owner, dish["_id"], line.get("choices") or {}, line.get("add_ons") or [],
+                                   line.get("note"), line["qty"])
+            added.append(line["name"])
+        except HTTPException:
+            skipped.append(line["name"])     # sold out, removed, its options changed, or the line is full
+    cart = await db.carts.find_one(owner) or {"items": []}
+    return {"added": added, "skipped": skipped, "items": document(cart["items"])}
+
+
+SELLER = {"name": "Bitezy Foods (demo)", "address": "Bitezy kitchen, Hiranandani Gardens, Powai, Mumbai 400076",
+          "gstin": "27AAAAA0000A1Z5 (sample, not a real GSTIN)", "fssai": "Sample licence 00000000000000"}
+
+
+@customer_app.get("/orders/{order_id}/invoice")
+async def invoice(order_id: str, user: dict = Customer):
+    """Tax invoice data for a delivered order. GST on food is split equally into CGST and SGST (Maharashtra)."""
+    order = await get_db().orders.find_one({"_id": oid(order_id), "customer_id": user["_id"]})
+    if not order:
+        raise HTTPException(404, "Order not found.")
+    if order["status"] != "delivered":
+        raise HTTPException(409, "The invoice is ready once the order is delivered.")
+    gst = order["bill"]["gst_paise"]
+    return {"invoice_no": "INV-" + order["order_no"], "order_no": order["order_no"],
+            "date": document(finished_at(order, "delivered")), "seller": SELLER,
+            "customer": {"name": user.get("name"), "phone": user.get("phone"), "email": user.get("email")},
+            "deliver_to": document(order["address"]),
+            "items": [{"name": i["name"], "qty": i["qty"], "unit_price_paise": i["price_paise"],
+                       "amount_paise": i["line_total_paise"], "extras": [*(i.get("choices") or {}).values(), *(i.get("add_ons") or [])]}
+                      for i in order["items"]],
+            "bill": order["bill"], "cgst_paise": gst // 2, "sgst_paise": gst - gst // 2, "tip_paise": order.get("tip_paise", 0),
+            "payment_method": order["payment"]["method"],
+            "note": "Demo invoice for a learning project. Not valid for tax purposes."}
+
+
+# ---------- preferences, recent searches, favourites, saved recipients ----------
+
+class Preferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    veg_mode: bool
+
+
+@customer_app.get("/preferences")
+async def my_preferences(user: dict = Customer):
+    return {"veg_mode": bool(user.get("veg_mode"))}
+
+
+@customer_app.patch("/preferences")
+async def save_preferences(payload: Preferences, user: dict = Customer):
+    await get_db().users.update_one({"_id": user["_id"]}, {"$set": {"veg_mode": payload.veg_mode, "updated_at": utcnow()}})
+    return {"veg_mode": payload.veg_mode}
+
+
+class SearchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    q: str = Field(min_length=2, max_length=100)
+
+
+@customer_app.get("/searches")
+async def recent_searches(user: dict = Customer):
+    return [s["q"] for s in user.get("recent_searches", [])]
+
+
+@customer_app.post("/searches")
+async def save_search(payload: SearchInput, user: dict = Customer):
+    """Keep the 5 latest distinct searches. A repeat (any letter case) moves to the top."""
+    text = " ".join(payload.q.split())
+    kept = [s for s in user.get("recent_searches", []) if s["q"].lower() != text.lower()]
+    latest = ([{"q": text, "at": utcnow()}] + kept)[:5]
+    await get_db().users.update_one({"_id": user["_id"]}, {"$set": {"recent_searches": latest, "updated_at": utcnow()}})
+    return [s["q"] for s in latest]
+
+
+@customer_app.delete("/searches")
+async def clear_searches(user: dict = Customer):
+    await get_db().users.update_one({"_id": user["_id"]}, {"$set": {"recent_searches": [], "updated_at": utcnow()}})
+    return []
+
+
+@customer_app.get("/favourites")
+async def my_favourites(user: dict = Customer):
+    ids = user.get("favourite_meal_ids", [])
+    meals = await get_db().menu_items.find({"_id": {"$in": ids}, "deleted": {"$ne": True}}).to_list(None)
+    order = {meal_id: i for i, meal_id in enumerate(ids)}
+    return document(sorted(meals, key=lambda m: order.get(m["_id"], 0)))
+
+
+@customer_app.put("/favourites/{meal_id}")
+async def add_favourite(meal_id: str, user: dict = Customer):
+    db, target = get_db(), oid(meal_id)
+    if not await db.menu_items.find_one({"_id": target, "deleted": {"$ne": True}}, {"_id": 1}):
+        raise HTTPException(404, "Meal not found.")
+    updated = await db.users.find_one_and_update(
+        {"_id": user["_id"], "$or": [{"favourite_meal_ids": target}, {"favourite_meal_ids.99": {"$exists": False}}]},
+        {"$addToSet": {"favourite_meal_ids": target}, "$set": {"updated_at": utcnow()}}, return_document=True)
+    if not updated:
+        raise HTTPException(409, "You can save up to 100 favourite meals.")
+    return [str(i) for i in updated["favourite_meal_ids"]]
+
+
+@customer_app.delete("/favourites/{meal_id}")
+async def remove_favourite(meal_id: str, user: dict = Customer):
+    updated = await get_db().users.find_one_and_update(
+        {"_id": user["_id"]}, {"$pull": {"favourite_meal_ids": oid(meal_id)}, "$set": {"updated_at": utcnow()}}, return_document=True)
+    return [str(i) for i in updated.get("favourite_meal_ids", [])]
+
+
+@customer_app.get("/recipients")
+async def saved_recipients(user: dict = Customer):
+    return user.get("saved_recipients", [])
+
+
+@customer_app.delete("/recipients/{phone}")
+async def forget_recipient(phone: str, user: dict = Customer):
+    try:
+        phone = indian_mobile(phone)
+    except ValueError as problem:
+        raise HTTPException(422, str(problem))
+    updated = await get_db().users.find_one_and_update(
+        {"_id": user["_id"]}, {"$pull": {"saved_recipients": {"phone": phone}}}, return_document=True)
+    return updated.get("saved_recipients", [])

@@ -1,3 +1,4 @@
+import difflib
 import re
 import asyncio
 import base64
@@ -199,20 +200,58 @@ async def health():
     return {"ok": True, "database": settings.db_name}
 
 
+async def bestseller_ids(db, top: int = 3) -> set:
+    """The meals ordered most in the last 30 days (delivered orders only)."""
+    since = utcnow() - timedelta(days=30)
+    rows = await (await db.orders.aggregate([
+        {"$match": {"status": "delivered", "created_at": {"$gte": since}}},
+        {"$unwind": "$items"},
+        {"$group": {"_id": "$items.menu_item_id", "qty": {"$sum": "$items.qty"}}},
+        {"$sort": {"qty": -1}}, {"$limit": top}])).to_list(top)
+    return {row["_id"] for row in rows}
+
+
+def labelled(items: list, best: set) -> list:
+    for item in items:
+        item["bestseller"] = item["_id"] in best
+    return document(items)
+
+
 @browse.get("/home")
 async def customer_home():
     db = get_db()
     categories = await db.categories.find({"hidden": {"$ne": True}}).sort("order", 1).to_list(100)
+    cuisines = await db.cuisines.find({"hidden": {"$ne": True}}, {"name": 1}).sort("name", 1).to_list(100)
     items = await db.menu_items.find({"in_stock": True, "deleted": {"$ne": True}}).limit(100).to_list(100)
-    return {"categories": document(categories), "items": document(items)}
+    return {"categories": document(categories), "cuisines": document(cuisines), "items": labelled(items, await bestseller_ids(db))}
 
 
 @browse.get("/meals")
-async def list_meals(category: str | None = None):
+async def list_meals(category: str | None = None, cuisine: str | None = None):
     query = {"in_stock": True, "deleted": {"$ne": True}}
     if category:
         query["category_ids"] = oid(category)
-    return document(await get_db().menu_items.find(query).sort("name", 1).to_list(None))
+    if cuisine:
+        query["cuisine_id"] = oid(cuisine)
+    db = get_db()
+    return labelled(await db.menu_items.find(query).sort("name", 1).to_list(None), await bestseller_ids(db))
+
+
+@browse.get("/meals/{meal_id}/photo")
+async def meal_photo_public(meal_id: str):
+    """Serve a meal photo uploaded by the admin. Only public meal photos, never private files."""
+    db = get_db()
+    meal = await db.menu_items.find_one({"_id": oid(meal_id), "deleted": {"$ne": True}}, {"photo_file_id": 1})
+    record = meal and meal.get("photo_file_id") and await db.files.find_one(
+        {"_id": meal["photo_file_id"], "metadata.kind": "meal_photo", "metadata.private": False})
+    if not record:
+        raise HTTPException(404, "No photo for this meal.")
+    stream = await AsyncGridFSBucket(db).open_download_stream(record.get("gridfs_id") or record["_id"])
+    raw = await stream.read(5 * 1024 * 1024 + 1)
+    if record["contentType"] not in ("image/png", "image/jpeg") or len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(404, "No photo for this meal.")
+    return Response(content=raw, media_type=record["contentType"],
+                    headers={"Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff"})
 
 
 async def combo_parts_available(db, combo: dict) -> bool:
@@ -235,20 +274,44 @@ async def meal_details(meal_id: str):
     return document(meal)
 
 
+# Hindi/Hinglish and English names for the same food, plus common spellings.
+ALIASES = [{"aloo", "alu", "potato", "batata"}, {"chicken", "murgh", "murg", "kozhi"}, {"egg", "eggs", "anda", "ande"},
+           {"noodles", "noodle", "chowmein", "chow"}, {"biryani", "biriyani", "briyani", "biriani"}, {"dosa", "dosai", "dosha"},
+           {"paneer", "panir"}, {"burger", "burgers"}, {"pizza", "pizzas", "piza"}, {"gulab", "gulaab"},
+           {"jamun", "jamoon", "jamon"}, {"veg", "vegetable", "sabzi"}, {"cheese", "cheesy"}, {"masala", "masaala"}]
+
+
+def word_options(word: str) -> set:
+    word = word.lower()
+    return next((group for group in ALIASES if word in group), {word})
+
+
+def close_enough(word: str, name: str) -> bool:
+    """Spelling tolerance: 'biryan', 'margerita' and 'panner' still find the meal."""
+    options = word_options(word)
+    return any(any(o in part or difflib.SequenceMatcher(None, o, part).ratio() >= 0.78 for o in options)
+               for part in re.findall(r"[a-z]+", name.lower()))
+
+
 @browse.get("/search")
 async def search(q: str = Query(min_length=2, max_length=100)):
-    # Reading results never saves history; saving recent searches gets its own endpoint later.
+    # Reading results never saves history; signed-in customers save a search with POST /customer/searches.
     text = q.strip()
+    words = text.split()
+    if not words:
+        return {"items": []}
     db = get_db()
     category_ids = await db.categories.distinct("_id", {"name": {"$regex": "^" + re.escape(text) + "$", "$options": "i"}})
-    terms = [{"name": {"$regex": re.escape(word), "$options": "i"}} for word in text.split()]
-    if not terms:
-        return {"items": []}
+    terms = [{"name": {"$regex": "|".join(re.escape(o) for o in word_options(w)), "$options": "i"}} for w in words]
     query = {"$or": [{"$and": terms}, {"category_ids": {"$in": category_ids}}], "deleted": {"$ne": True}}
     items = await db.menu_items.find(query).sort("name", 1).to_list(200)
+    if not items:
+        # Nothing matched exactly: try close spellings across the (small) menu.
+        menu = await db.menu_items.find({"deleted": {"$ne": True}}).to_list(500)
+        items = [m for m in menu if all(close_enough(w, m["name"]) for w in words)]
     # Available meals first; sold-out meals stay visible at the bottom.
     items.sort(key=lambda item: not item.get("in_stock", False))
-    return {"items": document(items)}
+    return {"items": labelled(items, await bestseller_ids(db))}
 
 
 def cart_owner(user: dict | None, guest_id: str | None):
@@ -373,6 +436,25 @@ async def cart_writer(response: Response, guest_id: str | None, access_token: st
     return {"guest_id": guest_id}
 
 
+async def put_line_in_cart(db, owner: dict, item_id: ObjectId, choices: dict, add_ons: list, note: str | None, qty: int) -> dict:
+    """Add a checked line to a cart: raise the quantity of an identical line, or add a new line. Max 50 per line."""
+    # Store choices in a fixed order so the same customization always looks the same.
+    line = {"menu_item_id": item_id, "choices": dict(sorted(choices.items())),
+            "add_ons": sorted(add_ons), "note": (note or "").strip()}
+    now = utcnow()
+    # Same meal with the same choices: raise the quantity of the existing line in one atomic step.
+    cart = await db.carts.find_one_and_update(
+        {**owner, "items": {"$elemMatch": {**line, "qty": {"$lte": 50 - qty}}}},
+        {"$inc": {"items.$.qty": qty}, "$set": {"updated_at": now}}, return_document=ReturnDocument.AFTER)
+    if not cart:
+        if await db.carts.count_documents({**owner, "items": {"$elemMatch": line}}):
+            raise HTTPException(422, "You can add up to 50 of the same meal")
+        cart = await db.carts.find_one_and_update(owner, {
+            "$push": {"items": {**line, "qty": qty}}, "$set": {"updated_at": now},
+            "$setOnInsert": {"created_at": now}}, upsert=True, return_document=ReturnDocument.AFTER)
+    return cart
+
+
 @router.post("/customer/cart/items")
 async def add_cart_item(payload: CartItemInput, response: Response, guest_id: str | None = Cookie(default=None), access_token: str | None = Cookie(default=None)):
     db = get_db()
@@ -382,20 +464,7 @@ async def add_cart_item(payload: CartItemInput, response: Response, guest_id: st
     if not item or (item.get("item_type") == "combo" and not await combo_parts_available(db, item)):
         raise HTTPException(404, "Dish is unavailable")
     unit_price = check_customization(item, payload.choices, payload.add_ons)
-    # Store choices in a fixed order so the same customization always looks the same.
-    line = {"menu_item_id": item_id, "choices": dict(sorted(payload.choices.items())),
-            "add_ons": sorted(payload.add_ons), "note": (payload.note or "").strip()}
-    now = utcnow()
-    # Same meal with the same choices: raise the quantity of the existing line in one atomic step.
-    cart = await db.carts.find_one_and_update(
-        {**owner, "items": {"$elemMatch": {**line, "qty": {"$lte": 50 - payload.qty}}}},
-        {"$inc": {"items.$.qty": payload.qty}, "$set": {"updated_at": now}}, return_document=ReturnDocument.AFTER)
-    if not cart:
-        if await db.carts.count_documents({**owner, "items": {"$elemMatch": line}}):
-            raise HTTPException(422, "You can add up to 50 of the same meal")
-        cart = await db.carts.find_one_and_update(owner, {
-            "$push": {"items": {**line, "qty": payload.qty}}, "$set": {"updated_at": now},
-            "$setOnInsert": {"created_at": now}}, upsert=True, return_document=ReturnDocument.AFTER)
+    cart = await put_line_in_cart(db, owner, item_id, payload.choices, payload.add_ons, payload.note, payload.qty)
     return {"ok": True, "unit_price_paise": unit_price, "items": document(cart["items"])}
 
 
