@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Minus, Plus, ReceiptText, Search, ShoppingBag, UserRound, Utensils, X } from 'lucide-react';
+import { ArrowRight, Check, Clock, Heart, Minus, Plus, ReceiptText, Search, ShoppingBag, Star, UserRound, Utensils, X } from 'lucide-react';
 import { Brand } from './brand';
-import { catalogue, unitPrice, type CartLine, type Dish, type User } from './lib/api';
+import { account, catalogue, guestStore, mealPhoto, unitPrice, type CartLine, type Dish, type User } from './lib/api';
 import { MealSheet } from './meal-sheet';
 import { Checkout } from './customer/checkout';
 import { OrderDetail, OrdersList } from './customer/orders';
@@ -19,6 +19,12 @@ const icons: Record<string, string> = { Pizza: '🍕', Burger: '🍔', Biryani: 
 
 export function Catalogue({ user, note, exit }: { user: User | null; note?: string; exit: () => void }) {
   const [categories, setCategories] = useState<{_id:string;name:string}[]>([]);
+  const [cuisines, setCuisines] = useState<{_id:string;name:string}[]>([]);
+  const [cuisine, setCuisine] = useState('');
+  const [favs, setFavs] = useState<Set<string>>(new Set());
+  const [favOnly, setFavOnly] = useState(false);
+  const [recent, setRecent] = useState<string[]>([]);
+  const [searching, setSearching] = useState(false);
   const [menu, setMenu] = useState<Dish[]>([]);
   const [results, setResults] = useState<Dish[]>([]);
   const [category, setCategory] = useState('');
@@ -41,7 +47,7 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
     let active = true;
     catalogue.home().then(res => {
       if (!active) return;
-      if (res.ok) { setCategories(res.data.categories); setMenu(res.data.items); }
+      if (res.ok) { setCategories(res.data.categories); setCuisines(res.data.cuisines ?? []); setMenu(res.data.items); }
       else setError(res.message);
       setLoading(false);
     });
@@ -53,6 +59,40 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
     });
     return () => { active = false; };
   }, [retry]);
+  // Remembered choices: on the account when signed in, in this browser for guests.
+  useEffect(() => {
+    if (user) {
+      guestStore.clear();     // guest searches are cleared on sign-in
+      account.preferences().then(r => r.ok && setVeg(r.data.veg_mode));
+      account.searches().then(r => r.ok && setRecent(r.data));
+      account.favourites().then(r => r.ok && setFavs(new Set(r.data.map(d => d._id))));
+    } else {
+      setVeg(guestStore.get('veg', false));
+      setRecent(guestStore.get<string[]>('searches', []));
+    }
+  }, [user]);
+  function toggleVeg() {
+    const next = !veg;
+    setVeg(next);
+    if (me) account.setVegMode(next); else guestStore.set('veg', next);
+  }
+  function remember(text: string) {
+    const clean = text.trim().replace(/\s+/g, ' ');
+    if (clean.length < 2) return;
+    if (me) { account.saveSearch(clean).then(r => r.ok && setRecent(r.data)); return; }
+    const next = [clean, ...recent.filter(r => r.toLowerCase() !== clean.toLowerCase())].slice(0, 5);
+    setRecent(next); guestStore.set('searches', next);
+  }
+  function forgetSearches() {
+    setRecent([]);
+    if (me) account.clearSearches(); else guestStore.set('searches', []);
+  }
+  async function toggleFav(id: string) {
+    const on = !favs.has(id);
+    const res = await account.favourite(id, on);
+    if (res.ok) setFavs(new Set(res.data)); else setCartError(res.message);
+  }
+  function openMeal(m: Dish) { if (q.length >= 2) remember(q); setOpen(m); }
   useEffect(() => {
     let active = true;
     setError('');
@@ -70,6 +110,7 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
 
   const shown = (q.length >= 2 ? results : menu).filter(m =>
     (!category || m.category_ids.includes(category)) && (!veg || m.food_type === 'veg')
+    && (!cuisine || m.cuisine_id === cuisine) && (!favOnly || favs.has(m._id))
     && (q.length !== 1 || m.name.toLowerCase().includes(q.toLowerCase())));
   shown.sort((a,b) => Number(b.in_stock)-Number(a.in_stock) ||
     (sort === 'default' ? 0 : (a.price_paise-b.price_paise)*(sort === 'low' ? 1 : -1)));
@@ -93,7 +134,7 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
     setItems(res.data.items);
     return null;
   }
-  const reset = () => {setCategory('');setVeg(false);setQuery('');setSort('default');};
+  const reset = () => {setCategory('');setCuisine('');setFavOnly(false);setQuery('');setSort('default');};
   async function update(id?:string) {
     setBusy(true); setCartError('');
     if (id) {
@@ -117,23 +158,35 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
     {view.name === 'checkout' && <Checkout onBack={()=>setView({name:'menu'})}
       onPlaced={id=>{ setItems([]); setView({name:'order', id}); }}/>}
     {view.name === 'orders' && <OrdersList onBack={()=>setView({name:'menu'})} onOpen={id=>setView({name:'order', id})}/>}
-    {view.name === 'order' && <OrderDetail key={view.id} id={view.id} onBack={()=>setView({name:'orders'})}/>}
+    {view.name === 'order' && <OrderDetail key={view.id} id={view.id} onBack={()=>setView({name:'orders'})}
+      onReorder={next=>{ setItems(next); setView({name:'menu'}); setTimeout(()=>dialog.current?.showModal(), 50); }}/>}
     {view.name === 'account' && me && <Account user={me} onUser={setMe} onBack={()=>setView({name:'menu'})}
       onOpenOrder={id=>setView({name:'order', id})}/>}
     {view.name === 'menu' && <>
     <section className="food-hero">
       <h1>{greeting}</h1>
       <p>What are you<br/>craving today?</p>
-      <label><Search size={21}/><input type="search" aria-label="Search meals" placeholder="Search pizza, biryani, burgers…" value={query}
-        maxLength={100} onChange={e=>{setQuery(e.target.value);setCategory('');}}/></label>
+      <form role="search" className="search-box" onSubmit={e=>{e.preventDefault(); remember(query);}}>
+        <label><Search size={21}/><input type="search" aria-label="Search meals" placeholder="Search pizza, biryani, burgers…" value={query}
+          maxLength={100} onFocus={()=>setSearching(true)} onBlur={()=>setTimeout(()=>setSearching(false),150)}
+          onChange={e=>{setQuery(e.target.value);setCategory('');}}/></label>
+        {searching && !q && !!recent.length && <div className="recent" aria-label="Recent searches">
+          <span>Recent searches <button type="button" className="link" onMouseDown={e=>e.preventDefault()} onClick={forgetSearches}>Clear</button></span>
+          {recent.map(r=><button type="button" key={r} onMouseDown={e=>e.preventDefault()} onClick={()=>{setQuery(r);setCategory('');remember(r);}}>
+            <Clock size={14}/>{r}</button>)}
+        </div>}
+      </form>
     </section>
     <nav aria-label="Meal categories">
       <button aria-pressed={!category} onClick={reset}><Utensils size={16}/> All meals</button>
       {categories.map(c=><button key={c._id} aria-pressed={category===c._id}
         onClick={()=>{setQuery('');setCategory(category===c._id?'':c._id);}}><span aria-hidden>{icons[c.name]}</span>{c.name}</button>)}
     </nav>
-    <div className="shop-tools"><h2>{q ? 'Search results' : categories.find(c=>c._id===category)?.name || 'On the menu'}</h2>
-      <button aria-pressed={veg} onClick={()=>setVeg(!veg)}><i className="food-dot veg"/>{veg && <Check size={14}/>}Veg only</button>
+    <div className="shop-tools"><h2>{q ? 'Search results' : favOnly ? 'Your favourites' : categories.find(c=>c._id===category)?.name || cuisines.find(c=>c._id===cuisine)?.name || 'On the menu'}</h2>
+      <button aria-pressed={veg} onClick={toggleVeg}><i className="food-dot veg"/>{veg && <Check size={14}/>}Veg only</button>
+      {me && <button aria-pressed={favOnly} onClick={()=>setFavOnly(!favOnly)}><Heart size={14}/>Favourites</button>}
+      {!!cuisines.length && <select aria-label="Cuisine" value={cuisine} onChange={e=>setCuisine(e.target.value)}>
+        <option value="">All cuisines</option>{cuisines.map(c=><option key={c._id} value={c._id}>{c.name}</option>)}</select>}
       <select aria-label="Sort meals" value={sort} onChange={e=>setSort(e.target.value)}>
         <option value="default">Sort by</option><option value="low">Lowest price</option><option value="high">Highest price</option>
       </select>
@@ -141,15 +194,20 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
     {cartError && <p role="alert">{cartError}</p>}
     {error ? <p role="alert">{error} <button className="link" onClick={()=>setRetry(retry+1)}>Try again</button></p>
     : loading ? <p role="status">Loading meals…</p> : !shown.length ?
-      <p role="status">No matching meals. <button onClick={reset} className="link">Clear filters</button></p> :
+      <p role="status">{favOnly && !favs.size ? 'No favourites yet. Tap the heart on a meal to save it.' : 'No matching meals.'} <button onClick={reset} className="link">Clear filters</button></p> :
       <div className="shop-grid">{shown.map(m=>{
         const cat = categories.find(c=>m.category_ids.includes(c._id))?.name || '';
         return <article key={m._id}>
-          <div className={"dish-art art-"+cat+(m.in_stock?'':' sold-out')} aria-hidden onClick={()=>setOpen(m)}>{['Pizza','Biryani','Burger'].includes(cat)?null:icons[cat] || (m.name.includes('combo')?'🍕 🍔':'🍽️')}</div>
-          <div className="dish-info"><small><i className={'food-dot '+m.food_type}/>{types[m.food_type]}</small>
-            <h3><button className="dish-open" onClick={()=>setOpen(m)}>{m.name}</button></h3><p>{m.restaurant_name}</p></div>
+          <div className={"dish-art art-"+cat+(m.in_stock?'':' sold-out')} aria-hidden onClick={()=>openMeal(m)}
+            style={mealPhoto(m) ? {backgroundImage:`url("${mealPhoto(m)}")`} : undefined}>
+            {mealPhoto(m) || ['Pizza','Biryani','Burger'].includes(cat)?null:icons[cat] || (m.name.includes('combo')?'🍕 🍔':'🍽️')}</div>
+          {me && <button className="fav" aria-pressed={favs.has(m._id)} aria-label={(favs.has(m._id)?'Remove from favourites: ':'Save to favourites: ')+m.name}
+            onClick={()=>toggleFav(m._id)}><Heart size={17}/></button>}
+          <div className="dish-info"><small><i className={'food-dot '+m.food_type}/>{types[m.food_type]}
+            {m.bestseller && <em className="best"><Star size={12}/>Bestseller</em>}</small>
+            <h3><button className="dish-open" onClick={()=>openMeal(m)}>{m.name}</button></h3><p>{m.restaurant_name}</p></div>
           <footer><span><strong>{money(m.price_paise)}</strong>{customizable(m) && <small>Customisable</small>}</span>
-            <button disabled={!m.in_stock || busy} onClick={()=>customizable(m) ? setOpen(m) : update(m._id)} aria-label={(m.in_stock?'Add ':'Sold out ')+m.name}>
+            <button disabled={!m.in_stock || busy} onClick={()=>customizable(m) ? openMeal(m) : (q.length >= 2 && remember(q), update(m._id))} aria-label={(m.in_stock?'Add ':'Sold out ')+m.name}>
               {!m.in_stock?'Sold out':quantity(m._id)?'Add + ('+quantity(m._id)+')':'Add +'}</button></footer>
         </article>;
       })}</div>}

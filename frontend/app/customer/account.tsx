@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Bell, Download, MapPin, Trash2, UserRound, Wallet } from 'lucide-react';
-import { account, money, showTime, rules, type Address, type DeletionRequest, type Notice, type User, type WalletEntry } from '../lib/api';
+import { ArrowLeft, Bell, Download, Gift, MapPin, Trash2, UserRound, Wallet } from 'lucide-react';
+import { account, money, showTime, rules, type Address, type DeletionRequest, type Notice, type Recipient, type User, type WalletEntry } from '../lib/api';
 import { AddressForm } from './address-form';
 
 const REASONS: Record<string, string> = { order_payment: 'Paid for an order', refund: 'Refund', admin_adjust: 'Added by Bitezy' };
@@ -17,6 +17,7 @@ export function Account({ user, onBack, onUser, onOpenOrder }: {
   const [wallet, setWallet] = useState<{ balance_paise: number; transactions: WalletEntry[] } | null>(null);
   const [notices, setNotices] = useState<Notice[]>([]);
   const [deletion, setDeletion] = useState<DeletionRequest>(null);
+  const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -24,6 +25,7 @@ export function Account({ user, onBack, onUser, onOpenOrder }: {
     account.addresses().then(r => r.ok && setAddresses(r.data));
     account.wallet().then(r => r.ok && setWallet(r.data));
     account.deletion().then(r => r.ok && setDeletion(r.data));
+    account.recipients().then(r => r.ok && setRecipients(r.data));
     account.notices().then(r => { if (r.ok) { setNotices(r.data.items); if (r.data.unread) account.readNotices(); } });
   }, []);
 
@@ -74,6 +76,13 @@ export function Account({ user, onBack, onUser, onOpenOrder }: {
           onSave={v => run(account.addAddress(v), d => { setAddresses(d); setEditing(null); }, 'Address saved.')}/>
         : addresses.length < 10 && <button className="link" onClick={() => setEditing('new')}>+ Add an address</button>}
     </div>
+
+    {!!recipients.length && <div className="panel-card">
+      <h3><Gift size={18}/> People you order for</h3>
+      {recipients.map(r => <div className="address-row" key={r.phone}><span><strong>{r.name}</strong><br/><small>{r.phone}</small></span>
+        <button className="link danger" aria-label={'Forget ' + r.name} disabled={busy}
+          onClick={() => run(account.forgetRecipient(r.phone), setRecipients)}><Trash2 size={15}/></button></div>)}
+    </div>}
 
     <div className="panel-card">
       <h3><Wallet size={18}/> Demo wallet</h3>

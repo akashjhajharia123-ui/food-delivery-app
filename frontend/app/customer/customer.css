@@ -69,3 +69,44 @@ p[role=alert].notice{background:#fdecea;color:var(--danger)}
 .basket .muted{margin-top:14px}
 @media(max-width:600px){.shop .order-card{flex-direction:column;align-items:stretch;gap:8px}.order-end{justify-content:space-between}.order-card small{white-space:normal}.hide-sm{display:none}.page h2{font-size:28px}.panel-card{padding:16px}.inline-form{flex-direction:column;align-items:stretch}}
 .shop header button{white-space:nowrap}
+/* Menu extras: favourites, bestseller label, recent searches */
+.shop article{position:relative}
+.shop .fav{position:absolute;top:10px;right:10px;padding:8px;background:#ffffffe6;color:var(--ink);box-shadow:0 1px 6px #0002}
+.shop .fav[aria-pressed=true]{color:#d13b2a}
+.shop .fav[aria-pressed=true] svg{fill:currentColor}
+.shop .fav:hover:not(:disabled){background:white;color:#d13b2a}
+.best{display:inline-flex;align-items:center;gap:3px;margin-left:8px;font-style:normal;font-weight:700;color:#a35a00;background:#fff3d6;padding:2px 8px;border-radius:12px}
+.best svg{fill:currentColor}
+.search-box{position:relative;width:min(430px,100%)}
+.search-box label{width:100%}
+.recent{position:absolute;z-index:5;top:calc(100% + 8px);left:0;right:0;background:white;color:var(--ink);border-radius:18px;padding:10px;box-shadow:0 10px 30px #0003;display:flex;flex-direction:column}
+.recent>span{display:flex;justify-content:space-between;align-items:center;font:600 13px var(--body);color:var(--muted);padding:4px 8px}
+.shop .recent>button{background:none;color:var(--ink);justify-content:flex-start;padding:10px 8px;border-radius:10px}
+.shop .recent>button:hover:not(:disabled){background:var(--soft);color:var(--ink)}
+.shop .recent .link{padding:0}
+/* Orders extras: filters, ratings, invoice, photos */
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.filters label{display:flex;flex-direction:column;gap:4px;font:600 13px var(--body);color:var(--muted)}
+.filters select,.filters input{font:14px var(--body);border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:white;color:var(--ink)}
+.rate{display:flex;flex-direction:column;gap:8px}
+.rate>span{font-weight:600}
+.stars{display:flex;gap:2px}
+.shop .stars button{background:none;padding:4px;color:#cfc6bf}
+.shop .stars button.on{color:#e3a008}
+.shop .stars button.on svg{fill:currentColor}
+.shop .stars button:hover:not(:disabled){background:none;color:#e3a008}
+.rate textarea{font:15px var(--body);border:1px solid var(--line);border-radius:12px;padding:10px}
+.ticket{border-bottom:1px solid var(--line);padding-bottom:8px}
+.upload{display:inline-flex !important;flex-direction:row !important;align-items:center;gap:6px;color:var(--saffron-deep);cursor:pointer;font-weight:600}
+.upload input{position:absolute;opacity:0;width:1px;height:1px}
+.upload:focus-within{outline:2px solid var(--saffron-bright);outline-offset:3px;border-radius:6px}
+.invoice{border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:10px;background:white}
+.invoice h3{font:720 24px var(--display)}
+.inv-head{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.inv-head>div{display:flex;flex-direction:column;gap:2px}
+.invoice small{display:block}
+.invoice table{width:100%;border-collapse:collapse;font-size:14px}
+.invoice th,.invoice td{text-align:left;padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+.invoice th:not(:first-child),.invoice td:not(:first-child){text-align:right}
+@media print{.shop header,.no-print,.back-link,.basket{display:none !important}.invoice{border:0}}
+.panel-card p svg,.panel-card label.option svg{display:inline-block;vertical-align:-3px;margin-right:4px}

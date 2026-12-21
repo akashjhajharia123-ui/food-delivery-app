@@ -10,6 +10,7 @@ export type InboxMessage = { id: string; channel: 'sms' | 'email'; to: string; s
 
 export const liveMobile = process.env.NEXT_PUBLIC_MOBILE_API === 'true';
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:8001/api/v1';
+export const API_BASE = BASE;
 
 async function call<T>(method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<ApiResult<T>> {
   if (!liveMobile) return mockServer.handle<T>(method, path, body);
@@ -104,6 +105,7 @@ export type Dish = {
   food_type: 'veg' | 'egg' | 'non_veg'; category_ids: string[]; in_stock: boolean;
   description?: string; item_type?: 'meal' | 'combo'; option_groups?: OptionGroup[]; add_ons?: Extra[];
   combo_meals?: { _id: string; name: string; food_type: Dish['food_type'] }[];
+  cuisine_id?: string; photo_file_id?: string; bestseller?: boolean;
 };
 export type CartLine = { menu_item_id: string; qty: number; choices?: Record<string, string>; add_ons?: string[]; note?: string };
 type Items = { items: Dish[] };
@@ -118,7 +120,7 @@ export function unitPrice(dish: Dish, choices: Record<string, string> = {}, addO
 }
 
 export const catalogue = {
-  home: () => call<Items & { categories: { _id: string; name: string }[] }>('GET', '/customer/home'),
+  home: () => call<Items & { categories: { _id: string; name: string }[]; cuisines: { _id: string; name: string }[] }>('GET', '/customer/home'),
   search: (q: string) => call<Items>('GET', '/customer/search?q=' + encodeURIComponent(q)),
   meal: (id: string) => call<Dish>('GET', '/customer/meals/' + encodeURIComponent(id)),
   cart: () => call<Cart>('GET', '/customer/cart/current'),
@@ -135,7 +137,10 @@ export type Bill = { items_paise: number; packaging_paise: number; delivery_fee_
 export type OrderLine = CartLine & { name: string; price_paise: number; line_total_paise: number; food_type: Dish['food_type'] };
 export type Checkout = { items: OrderLine[]; bill: Bill; tip_paise: number; payable_paise: number; distance_km: number;
   wallet_balance_paise: number; wallet_enough: boolean; address: Address };
-export type CheckoutChoice = { address_id: string; payment_method: 'cod' | 'wallet'; tip_paise: number; instructions: string; no_cutlery: boolean };
+export type Recipient = { name: string; phone: string };
+export type CheckoutChoice = { address_id: string; payment_method: 'cod' | 'wallet'; tip_paise: number; instructions: string; no_cutlery: boolean;
+  allergy_note?: string; scheduled_for?: string | null; recipient?: Recipient | null; save_recipient?: boolean;
+  gift_message?: string; hide_prices?: boolean; leave_at_door?: boolean };
 export type OrderStatus = 'placed' | 'accepted' | 'preparing' | 'ready' | 'picked_up' | 'delivered' | 'cancelled';
 export type OrderSummary = { _id: string; order_no: string; status: OrderStatus; created_at: string; total_paise: number; items: string[]; payment_method: 'cod' | 'wallet' };
 export type Complaint = { _id: string; ticket_no: string; type: string; status: 'open' | 'solved' | 'rejected'; description?: string;
@@ -145,7 +150,16 @@ export type Order = { _id: string; order_no: string; status: OrderStatus; create
   address: Omit<Address, '_id' | 'is_default'>; instructions: string; no_cutlery: boolean; prep_time_min?: number;
   status_history: { status: OrderStatus; at: string; event?: string }[]; cancel_reason?: string; refund_paise?: number;
   can_cancel: boolean; complaint_open_until: string | null; partner?: { name: string | null; phone: string | null };
-  delivery_message?: string; complaints: Complaint[] };
+  delivery_message?: string; complaints: (Complaint & { photo_file_ids?: string[] })[];
+  allergy_note?: string; scheduled_for?: string | null; recipient?: Recipient | null; gift_message?: string; hide_prices?: boolean;
+  leave_at_door?: boolean; can_review_food: boolean; can_review_partner: boolean; dispute_open_until: string | null;
+  food_review?: Review; partner_review?: Review };
+export type Review = { stars: number; text?: string; hidden?: boolean };
+export type Invoice = { invoice_no: string; order_no: string; date: string; note: string; payment_method: 'cod' | 'wallet';
+  seller: { name: string; address: string; gstin: string; fssai: string };
+  customer: { name: string | null; phone: string | null; email: string | null }; deliver_to: { label: string; line: string; landmark?: string };
+  items: { name: string; qty: number; unit_price_paise: number; amount_paise: number; extras: string[] }[];
+  bill: Bill; cgst_paise: number; sgst_paise: number; tip_paise: number };
 export type WalletEntry = { _id: string; type: 'credit' | 'debit'; amount_paise: number; reason: string; balance_after_paise: number; created_at: string; note?: string };
 export type Notice = { _id: string; title: string; body: string; read: boolean; created_at: string; order_id?: string };
 export type DeletionRequest = { status: 'pending' | 'in_review' | 'completed' | 'rejected'; due_at: string; created_at: string } | null;
@@ -159,7 +173,22 @@ export const account = {
   preview: (c: CheckoutChoice) => call<Checkout>('POST', '/customer/checkout/preview', c),
   placeOrder: (c: CheckoutChoice, expected_total_paise: number, key: string) =>
     call<{ order: Order; replayed: boolean }>('POST', '/customer/orders', { ...c, expected_total_paise }, key),
-  orders: () => call<{ active: OrderSummary[]; past: OrderSummary[] }>('GET', '/customer/orders'),
+  orders: (filters: { restaurant?: string; from?: string; to?: string } = {}) =>
+    call<{ active: OrderSummary[]; past: OrderSummary[]; restaurants: string[] }>('GET', '/customer/orders?' +
+      new URLSearchParams(Object.entries(filters).filter(([, v]) => v) as [string, string][]).toString()),
+  reorder: (id: string) => call<{ added: string[]; skipped: string[]; items: CartLine[] }>('POST', '/customer/orders/' + id + '/reorder'),
+  invoice: (id: string) => call<Invoice>('GET', '/customer/orders/' + id + '/invoice'),
+  review: (order_id: string, kind: 'food' | 'partner', stars: number, text: string) =>
+    call<Review>('POST', '/customer/reviews', { order_id, kind, stars, text }),
+  preferences: () => call<{ veg_mode: boolean }>('GET', '/customer/preferences'),
+  setVegMode: (veg_mode: boolean) => call<{ veg_mode: boolean }>('PATCH', '/customer/preferences', { veg_mode }),
+  searches: () => call<string[]>('GET', '/customer/searches'),
+  saveSearch: (q: string) => call<string[]>('POST', '/customer/searches', { q }),
+  clearSearches: () => call<string[]>('DELETE', '/customer/searches'),
+  favourites: () => call<Dish[]>('GET', '/customer/favourites'),
+  favourite: (id: string, on: boolean) => call<string[]>(on ? 'PUT' : 'DELETE', '/customer/favourites/' + id),
+  recipients: () => call<Recipient[]>('GET', '/customer/recipients'),
+  forgetRecipient: (phone: string) => call<Recipient[]>('DELETE', '/customer/recipients/' + encodeURIComponent(phone)),
   order: (id: string) => call<Order>('GET', '/customer/orders/' + id),
   cancel: (id: string, reason: string) => call<{ status: string; refund_paise: number }>('POST', '/customer/orders/' + id + '/cancel', { reason }),
   complain: (order_id: string, type: string, description: string) => call<Complaint>('POST', '/customer/complaints', { order_id, type, description }),
@@ -190,3 +219,25 @@ export const money = (paise: number) => '₹' + (paise / 100).toLocaleString('en
 export const showTime = (iso: string) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z')
   .toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 export const parseTime = (iso: string) => new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z');
+
+export const mealPhoto = (dish: Dish) => dish.photo_file_id ? `${BASE}/customer/meals/${dish._id}/photo` : null;
+
+// Photos go as a file upload, not JSON.
+export async function uploadComplaintPhoto(complaintId: string, file: File): Promise<ApiResult<{ photos: number }>> {
+  try {
+    const form = new FormData();
+    form.append('file', file);
+    const response = await fetch(`${BASE}/customer/complaints/${complaintId}/photos`, { method: 'POST', credentials: 'include', body: form });
+    const json = await response.json();
+    return json.success ? { ok: true, message: json.message, data: json.data } : { ok: false, ...json };
+  } catch {
+    return { ok: false, error_code: 'NETWORK_ERROR', message: 'Check your internet connection and try again.' };
+  }
+}
+
+// Guests keep their recent searches and veg choice in this browser only.
+export const guestStore = {
+  get<T>(key: string, fallback: T): T { try { return JSON.parse(localStorage.getItem('bitezy:' + key) ?? '') as T; } catch { return fallback; } },
+  set(key: string, value: unknown) { try { localStorage.setItem('bitezy:' + key, JSON.stringify(value)); } catch { /* private mode */ } },
+  clear() { try { ['searches', 'veg'].forEach(k => localStorage.removeItem('bitezy:' + k)); } catch { /* ignore */ } },
+};
