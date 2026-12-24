@@ -3,6 +3,7 @@ from fastapi import Cookie, Depends, HTTPException, status
 import jwt
 
 from app.core.config import settings
+from app.core.serialization import document
 from app.db.mongo import get_db
 
 
@@ -33,5 +34,6 @@ def public_user(user: dict) -> dict:
         "id": str(user["_id"]), "name": user.get("name"), "email": user.get("email"),
         "phone": user.get("phone"), "role": user["role"], "status": user["status"],
         "wallet_balance_paise": user.get("wallet_balance_paise", 0),
-        "partner": user.get("partner") if user.get("role") == "partner" else None,
+        # The partner record holds document ids (ObjectId), so it is serialised like every other reply.
+        "partner": document(user.get("partner")) if user.get("role") == "partner" else None,
     }

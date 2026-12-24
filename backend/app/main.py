@@ -13,6 +13,7 @@ from app.admin_portal import portal
 from app.admin_operations import ops
 from app.admin_media import media
 from app.customer_app import customer_app
+from app.partner_application import application
 
 
 @asynccontextmanager
@@ -39,3 +40,4 @@ app.include_router(portal, prefix="/api/v1")
 app.include_router(ops, prefix="/api/v1")
 app.include_router(media, prefix="/api/v1")
 app.include_router(customer_app, prefix="/api/v1")
+app.include_router(application, prefix="/api/v1")
