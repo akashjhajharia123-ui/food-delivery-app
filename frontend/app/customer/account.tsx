@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Bell, Download, Gift, MapPin, Trash2, UserRound, Wallet } from 'lucide-react';
 import { account, money, showTime, rules, type Address, type DeletionRequest, type Notice, type Recipient, type User, type WalletEntry } from '../lib/api';
 import { AddressForm } from './address-form';
+import { ContactLink } from './contact';
 
 const REASONS: Record<string, string> = { order_payment: 'Paid for an order', refund: 'Refund', admin_adjust: 'Added by Bitezy' };
 const day = showTime;
@@ -55,7 +56,7 @@ export function Account({ user, onBack, onUser, onOpenOrder }: {
         <label>Name<input value={name} maxLength={60} onChange={e => setName(e.target.value)}/></label>
         <button className="primary-btn" disabled={busy || !rules.isValidName(name) || name.trim() === user.name}>Save</button>
       </form>
-      <p className="muted">{user.phone ? 'Mobile ' + user.phone : ''}{user.phone && user.email ? ' · ' : ''}{user.email ?? ''}</p>
+      <ContactLink onUser={onUser}/>
     </div>
 
     <div className="panel-card">

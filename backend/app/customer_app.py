@@ -3,6 +3,7 @@
 Uses the shared collections and order statuses exactly as they are (placed → accepted → preparing →
 ready → picked_up → delivered, or cancelled). Admin and partner routes live elsewhere.
 """
+import hmac
 import math
 import re
 import secrets
@@ -11,14 +12,18 @@ from typing import Literal
 from uuid import UUID
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from gridfs import AsyncGridFSBucket
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pymongo.errors import DuplicateKeyError
 
 from app.admin_operations import atomic, balance_change, order_money
+from app.core.config import settings
+from app.core.demo import demo_allowed
+from app.email_auth import password_hash
 from app.core.deps import public_user, require_role
 from app.core.responses import EnvelopeRoute
-from app.core.secure_fields import reveal_text
+from app.core.secure_fields import protect_text, reveal_text
 from app.core.serialization import document
 from app.db.mongo import get_db
 from app.routers import (check_customization, combo_parts_available, new_doc, oid, put_line_in_cart, utcnow,
@@ -232,7 +237,7 @@ async def build_checkout(user: dict, payload: CheckoutInput, session=None) -> di
     balance = int(user.get("wallet_balance_paise", 0))
     return {"cart": cart, "items": items, "address": address, "bill": bill, "tip_paise": payload.tip_paise,
             "payable_paise": payable, "distance_km": round(km, 1), "wallet_balance_paise": balance,
-            "wallet_enough": balance >= payable}
+            "wallet_enough": balance >= payable, "mobile_verified": bool(user.get("phone_verified_at"))}
 
 
 def checkout_out(data: dict) -> dict:
@@ -251,6 +256,8 @@ async def place_order(payload: PlaceOrderInput, user: dict = Customer,
     """Place the order in one transaction: check prices, take the wallet payment, save the order, empty the cart."""
     if not (user.get("name") or "").strip():
         raise HTTPException(422, "Add your name in Account before ordering.")
+    if not user.get("phone_verified_at"):
+        raise HTTPException(409, "Add and verify your mobile number before ordering, so the rider can reach you.")
     db, key = get_db(), str(idempotency_key)
     scheduled = check_extras(payload)
 
@@ -688,3 +695,181 @@ async def forget_recipient(phone: str, user: dict = Customer):
     updated = await get_db().users.find_one_and_update(
         {"_id": user["_id"]}, {"$pull": {"saved_recipients": {"phone": phone}}}, return_document=True)
     return updated.get("saved_recipients", [])
+
+
+# ---------- account linking: verified mobile and email on one account ----------
+# The pending code or link lives on the customer's own user record, so the shared otp_codes rule
+# (purpose "mobile_login" only) stays unchanged. Codes and links are stored only as hashes.
+
+LINK_ATTEMPTS, LINK_BLOCK = 5, timedelta(minutes=15)
+
+
+def link_hash(*parts: str) -> str:
+    return hmac.digest(settings.otp_secret.encode(), "|".join(parts).encode(), "sha256").hex()
+
+
+def send_allowed(pending: dict | None, now: datetime) -> None:
+    """30 seconds between sends, at most 5 sends an hour, and no sending while blocked."""
+    if not pending:
+        return
+    if pending.get("blocked_until") and pending["blocked_until"] > now:
+        raise HTTPException(429, "Too many wrong tries. Try again in 15 minutes.")
+    sends = [t for t in pending.get("sends", []) if t > now - timedelta(hours=1)]
+    if sends and sends[-1] > now - timedelta(seconds=30):
+        raise HTTPException(429, "Wait 30 seconds before asking for another code.")
+    if len(sends) >= 5:
+        raise HTTPException(429, "Too many codes this hour. Try again later.")
+
+
+class PhoneInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    phone: str
+
+    @field_validator("phone")
+    @classmethod
+    def phone_ok(cls, value: str) -> str:
+        return indian_mobile(value)
+
+
+class CodeInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+@customer_app.post("/account/phone")
+async def start_phone_link(payload: PhoneInput, user: dict = Customer):
+    """Send a 6-digit code to the mobile number the customer wants on their account."""
+    if user.get("phone") == payload.phone and user.get("phone_verified_at"):
+        raise HTTPException(409, "This number is already verified on your account.")
+    if user.get("phone_verified_at"):
+        raise HTTPException(409, "Your account already has a verified mobile number.")
+    db, now = get_db(), utcnow().replace(tzinfo=None)
+    pending = user.get("pending_phone") or {}
+    send_allowed(pending, now)
+    code = f"{secrets.randbelow(1000000):06d}"
+    keep = [t for t in pending.get("sends", []) if t > now - timedelta(hours=1)] if pending.get("phone") == payload.phone else []
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"pending_phone": {
+        "phone": payload.phone, "code_hash": link_hash("phone", str(user["_id"]), payload.phone, code),
+        "expires_at": now + timedelta(minutes=5), "attempts": 0, "sends": keep + [now]}, "updated_at": now}})
+    # Whether the number belongs to someone else is only revealed after the code proves ownership.
+    await write_fake_message("sms", payload.phone, "Verify mobile", f"Your Bitezy code to add this number is {code}. It expires in 5 minutes.",
+                             user_id=user["_id"])
+    return {"phone": payload.phone, "expires_in": 300, "resend_after": 30}
+
+
+@customer_app.post("/account/phone/verify")
+async def finish_phone_link(payload: CodeInput, user: dict = Customer):
+    db, now = get_db(), utcnow().replace(tzinfo=None)
+    pending = user.get("pending_phone")
+    if not pending or pending["expires_at"] <= now:
+        raise HTTPException(410, "The code expired. Ask for a new one.")
+    if pending.get("blocked_until") and pending["blocked_until"] > now:
+        raise HTTPException(429, "Too many wrong tries. Try again in 15 minutes.")
+    if not hmac.compare_digest(pending["code_hash"], link_hash("phone", str(user["_id"]), pending["phone"], payload.code)):
+        attempts = pending.get("attempts", 0) + 1
+        change = {"pending_phone.attempts": attempts}
+        if attempts >= LINK_ATTEMPTS:
+            change.update({"pending_phone.blocked_until": now + LINK_BLOCK, "pending_phone.expires_at": now})
+        await db.users.update_one({"_id": user["_id"]}, {"$set": change})
+        if attempts >= LINK_ATTEMPTS:
+            raise HTTPException(429, "Too many wrong tries. Try again in 15 minutes.")
+        raise HTTPException(400, f"Incorrect code. {LINK_ATTEMPTS - attempts} tries left.")
+    try:
+        updated = await db.users.find_one_and_update(
+            {"_id": user["_id"], "pending_phone.code_hash": pending["code_hash"]},
+            {"$set": {"phone": pending["phone"], "phone_verified_at": now, "updated_at": now}, "$unset": {"pending_phone": ""}},
+            return_document=True)
+    except DuplicateKeyError:
+        # Accounts are never merged automatically; the number stays with the account that has it.
+        await db.users.update_one({"_id": user["_id"]}, {"$unset": {"pending_phone": ""}})
+        raise HTTPException(409, "This number is linked to another Bitezy account, so it can't be added here.")
+    if not updated:
+        raise HTTPException(409, "The code was already used. Ask for a new one.")
+    return {"user": public_user(updated)}
+
+
+class EmailLinkInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+    password: str | None = Field(default=None, max_length=72)   # needed when the account has no password yet
+
+
+class TokenInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=20, max_length=200)
+
+
+@customer_app.post("/account/email")
+async def start_email_link(payload: EmailLinkInput, user: dict = Customer):
+    """Send a one-time verification link to the email the customer wants on their account."""
+    if user.get("email"):
+        raise HTTPException(409, "Your account already has an email address.")
+    if not (user.get("name") or "").strip():
+        raise HTTPException(422, "Add your name first.")
+    db, now = get_db(), utcnow().replace(tzinfo=None)
+    pending = user.get("pending_email") or {}
+    send_allowed(pending, now)
+    hashed = user.get("password_hash")
+    if not hashed:
+        if not payload.password:
+            raise HTTPException(422, "Choose a password so you can also sign in with your email.")
+        hashed = await password_hash(payload.password)
+    email, token = str(payload.email).lower(), secrets.token_urlsafe(32)
+    keep = [t for t in pending.get("sends", []) if t > now - timedelta(hours=1)]
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"pending_email": {
+        "email": email, "token_hash": link_hash("email", str(user["_id"]), email, token), "password_hash": hashed,
+        "expires_at": now + timedelta(hours=24), "sends": keep + [now]}, "updated_at": now}})
+    await db.fake_outbox.insert_one(new_doc(channel="email", to=email, body=protect_text(token), encrypted=True,
+                                            action="link_email", user_id=user["_id"], delete_at=now + timedelta(hours=24)))
+    return {"email": email, "expires_in": 86400}
+
+
+@customer_app.post("/account/email/verify")
+async def finish_email_link(payload: TokenInput, user: dict = Customer):
+    db, now = get_db(), utcnow().replace(tzinfo=None)
+    pending = user.get("pending_email")
+    if not pending or pending["expires_at"] <= now or not hmac.compare_digest(
+            pending["token_hash"], link_hash("email", str(user["_id"]), pending["email"], payload.token)):
+        raise HTTPException(400, "This link is invalid or expired. Ask for a new one.")
+    try:
+        updated = await db.users.find_one_and_update(
+            {"_id": user["_id"], "pending_email.token_hash": pending["token_hash"], "email": {"$exists": False}},
+            {"$set": {"email": pending["email"], "email_verified_at": now, "password_hash": pending["password_hash"], "updated_at": now},
+             "$unset": {"pending_email": ""}}, return_document=True)
+    except DuplicateKeyError:
+        await db.users.update_one({"_id": user["_id"]}, {"$unset": {"pending_email": ""}})
+        raise HTTPException(409, "This email is linked to another Bitezy account, so it can't be added here.")
+    if not updated:
+        raise HTTPException(409, "This link was already used.")
+    return {"user": public_user(updated)}
+
+
+@customer_app.get("/account/contact-status")
+async def contact_status(user: dict = Customer):
+    now = utcnow().replace(tzinfo=None)
+    phone, email = user.get("pending_phone"), user.get("pending_email")
+    return {"phone": user.get("phone"), "phone_verified": bool(user.get("phone_verified_at")),
+            "email": user.get("email"), "has_password": bool(user.get("password_hash")),
+            "pending_phone": phone["phone"] if phone and phone["expires_at"] > now else None,
+            "pending_email": email["email"] if email and email["expires_at"] > now else None}
+
+
+@customer_app.get("/account/demo-inbox")
+async def account_demo_inbox(request: Request, user: dict = Customer):
+    """Local demo only: the simulated text or email sent for adding a contact. Never real messages."""
+    if not demo_allowed(request):
+        raise HTTPException(404, "Demo inbox unavailable.")
+    db, now, out = get_db(), utcnow().replace(tzinfo=None), []
+    phone, email = user.get("pending_phone"), user.get("pending_email")
+    if phone and phone["expires_at"] > now:
+        sms = await db.fake_outbox.find_one({"user_id": user["_id"], "subject": "Verify mobile", "to": phone["phone"]},
+                                            sort=[("created_at", -1)])
+        if sms:
+            out.append({"channel": "sms", "to": "•••• " + phone["phone"][-4:], "body": reveal_text(sms["body"])})
+    if email and email["expires_at"] > now:
+        mail = await db.fake_outbox.find_one({"user_id": user["_id"], "action": "link_email", "to": email["email"]},
+                                             sort=[("created_at", -1)])
+        if mail:
+            out.append({"channel": "email", "to": email["email"], "body": "Confirm this email for your Bitezy account.",
+                        "token": reveal_text(mail["body"])})
+    return out

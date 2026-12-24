@@ -108,7 +108,6 @@ New **optional** order fields, which should appear on their screens:
 | Test UPI | The shared payment rule allows only `wallet` or `cod` |
 | Pickup orders | Partners would see them as deliveries. Needs an order type that the admin and partner flows understand |
 | Order chat | Needs admin and partner screens on the other side |
-| Verified mobile before ordering, and email ↔ mobile linking | Touches shared sign-in, and needs the linking design agreed |
 
 ---
 

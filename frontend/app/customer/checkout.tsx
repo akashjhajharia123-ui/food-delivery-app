@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Banknote, CalendarClock, Gift, MapPin, Plus, Wallet } from 'lucide-react';
 import { account, money, type Address, type CheckoutChoice, type Checkout as Preview, type Recipient } from '../lib/api';
 import { AddressForm } from './address-form';
+import { ContactLink } from './contact';
 
 const TIPS = [0, 2000, 3000, 5000];
 
@@ -100,6 +101,12 @@ export function Checkout({ onBack, onPlaced }: { onBack: () => void; onPlaced: (
       </>}
     </div>
 
+    {preview && !preview.mobile_verified && <div className="panel-card needs-mobile">
+      <h3>Verify your mobile number</h3>
+      <p className="muted">The rider needs a number to reach you. You only do this once.</p>
+      <ContactLink only="phone" onUser={() => setRefresh(r => r + 1)}/>
+    </div>}
+
     {preview && <>
       <div className="panel-card">
         <h3>Your order</h3>
@@ -172,7 +179,7 @@ export function Checkout({ onBack, onPlaced }: { onBack: () => void; onPlaced: (
 
     {error && <p role="alert" className="notice">{error}</p>}
     <div className="sticky-action">
-      <button className="primary-btn wide" disabled={!preview || busy || !!lowWallet || !!incomplete} onClick={place}>
+      <button className="primary-btn wide" disabled={!preview || busy || !!lowWallet || !!incomplete || !preview.mobile_verified} onClick={place}>
         {busy ? 'Placing order…' : preview ? `Place order · ${money(preview.payable_paise)}` : 'Choose an address'}</button>
       <p className="muted">Demo only: no real payment or delivery.</p>
     </div>

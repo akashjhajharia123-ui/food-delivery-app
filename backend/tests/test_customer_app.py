@@ -17,6 +17,8 @@ HIRANANDANI = {"label": "Home", "line": "Flat 12, Lake Homes, Powai", "landmark"
 async def ready_customer(client, wallet=0):
     """A signed-in customer with one saved address and two meals in the cart."""
     await sign_up_customer(client)
+    # Ordering needs a verified mobile; the linking flow itself is tested in test_account_linking.py.
+    await get_db().users.update_one({"email": "riya@example.com"}, {"$set": {"phone": "+919800000001", "phone_verified_at": utcnow()}})
     if wallet:
         await get_db().users.update_one({"email": "riya@example.com"}, {"$set": {"wallet_balance_paise": wallet}})
     address = (await client.post("/customer/addresses", json=HIRANANDANI)).json()["data"][0]

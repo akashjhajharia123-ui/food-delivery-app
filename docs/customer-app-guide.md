@@ -6,7 +6,7 @@ This is the map of everything on the customer side of Bitezy. Learn it **one sto
 
 | Day | Stop | What you'll understand | Doc |
 |---|---|---|---|
-| 1 | Sign in | Mobile code (OTP) and email sign-in, httpOnly cookies, guests | [request-otp.md](request-otp.md), [customer-flow.md](customer-flow.md) |
+| 1 | Sign in | Mobile code (OTP) and email sign-in, httpOnly cookies, guests, linking both to one account | [request-otp.md](request-otp.md), [customer-flow.md](customer-flow.md), [account-linking.md](account-linking.md) |
 | 2 | Menu and search | Public browsing, search rules, veg filter, sold-out at the bottom | [customer-flow.md](customer-flow.md) |
 | 3 | Meal details | Sizes and add-ons stored inside the meal; the server checks every choice | [meal-details.md](meal-details.md) §1–4 |
 | 4 | Cart | Identical lines merge atomically, the 50 limit, editing lines safely | [meal-details.md](meal-details.md) §5 |

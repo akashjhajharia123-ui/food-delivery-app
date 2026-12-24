@@ -190,7 +190,7 @@ The browser test creates a test customer and order in whatever database the back
 
 **Decisions still open (team):**
 - **Test UPI** was in the checklist, but the shared `PAYMENT` rule only allows `wallet` or `cod`. Adding `upi` needs a change to the shared shape, so it's left for a team decision.
-- **"Verified mobile before ordering"** (customer flow) isn't enforced yet. Email customers can't add and verify a phone until account linking is built.
+- **Verified mobile before ordering** and **email ↔ mobile linking** are now built: see [account-linking.md](account-linking.md).
 - Built later: favourites, reorder, ratings, scheduled and gift orders, recipients, allergy note, leave at door, payment disputes, complaint photos, tax invoice. See [customer-extras.md](customer-extras.md). Still open: pickup orders and order chat.
 
 ---

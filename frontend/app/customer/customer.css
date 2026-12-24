@@ -110,3 +110,15 @@ p[role=alert].notice{background:#fdecea;color:var(--danger)}
 .invoice th:not(:first-child),.invoice td:not(:first-child){text-align:right}
 @media print{.shop header,.no-print,.back-link,.basket{display:none !important}.invoice{border:0}}
 .panel-card p svg,.panel-card label.option svg{display:inline-block;vertical-align:-3px;margin-right:4px}
+/* Adding a mobile or email */
+.contact{display:flex;flex-direction:column;gap:12px}
+.contact-row{display:flex;gap:10px;align-items:flex-start}
+.contact-row>svg{margin-top:12px;flex:none;color:var(--muted)}
+.contact-row>form,.contact-row>span{flex:1}
+.contact-row>span{padding-top:9px}
+.email-form{display:flex;flex-direction:column;gap:10px}
+.email-form label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:15px}
+.ok{display:inline-flex;align-items:center;gap:3px;font-style:normal;font-size:12px;font-weight:700;color:#18834c;background:#e8f7e9;padding:2px 8px;border-radius:12px}
+.demo-box{border:1px dashed var(--saffron);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:var(--soft)}
+.demo-msg{background:white;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.needs-mobile{border-color:var(--saffron);background:#fffaf5}

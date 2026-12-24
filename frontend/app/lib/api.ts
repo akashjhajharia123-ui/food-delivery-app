@@ -136,8 +136,10 @@ export type AddressInput = { label: string; line: string; landmark: string; lati
 export type Bill = { items_paise: number; packaging_paise: number; delivery_fee_paise: number; platform_fee_paise: number; gst_paise: number; total_paise: number };
 export type OrderLine = CartLine & { name: string; price_paise: number; line_total_paise: number; food_type: Dish['food_type'] };
 export type Checkout = { items: OrderLine[]; bill: Bill; tip_paise: number; payable_paise: number; distance_km: number;
-  wallet_balance_paise: number; wallet_enough: boolean; address: Address };
+  wallet_balance_paise: number; wallet_enough: boolean; address: Address; mobile_verified: boolean };
 export type Recipient = { name: string; phone: string };
+export type ContactStatus = { phone: string | null; phone_verified: boolean; email: string | null; has_password: boolean;
+  pending_phone: string | null; pending_email: string | null };
 export type CheckoutChoice = { address_id: string; payment_method: 'cod' | 'wallet'; tip_paise: number; instructions: string; no_cutlery: boolean;
   allergy_note?: string; scheduled_for?: string | null; recipient?: Recipient | null; save_recipient?: boolean;
   gift_message?: string; hide_prices?: boolean; leave_at_door?: boolean };
@@ -188,6 +190,12 @@ export const account = {
   favourites: () => call<Dish[]>('GET', '/customer/favourites'),
   favourite: (id: string, on: boolean) => call<string[]>(on ? 'PUT' : 'DELETE', '/customer/favourites/' + id),
   recipients: () => call<Recipient[]>('GET', '/customer/recipients'),
+  contactStatus: () => call<ContactStatus>('GET', '/customer/account/contact-status'),
+  addPhone: (phone: string) => call<{ phone: string; resend_after: number }>('POST', '/customer/account/phone', { phone }),
+  verifyPhone: (code: string) => call<{ user: User }>('POST', '/customer/account/phone/verify', { code }),
+  addEmail: (email: string, password?: string) => call<{ email: string }>('POST', '/customer/account/email', { email, password: password || null }),
+  verifyEmail: (token: string) => call<{ user: User }>('POST', '/customer/account/email/verify', { token }),
+  contactInbox: () => call<{ channel: 'sms' | 'email'; to: string; body: string; token?: string }[]>('GET', '/customer/account/demo-inbox'),
   forgetRecipient: (phone: string) => call<Recipient[]>('DELETE', '/customer/recipients/' + encodeURIComponent(phone)),
   order: (id: string) => call<Order>('GET', '/customer/orders/' + id),
   cancel: (id: string, reason: string) => call<{ status: string; refund_paise: number }>('POST', '/customer/orders/' + id + '/cancel', { reason }),
