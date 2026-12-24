@@ -18,8 +18,9 @@ This is the map of everything on the customer side of Bitezy. Learn it **one sto
 | 10 | Help and account | The 2-hour complaint window, data export, deletion request (DPDP-style) | [customer-app.md](customer-app.md) §6–7 |
 | 11 | Extras, part 1 | Hindi names and spelling tolerance, recent searches, veg mode, cuisines, bestsellers, favourites, reorder | [customer-extras.md](customer-extras.md) §1–3 |
 | 12 | Extras, part 2 | Scheduled and gift orders, allergy note, leave at door, payment disputes, photos, tax invoice | [customer-extras.md](customer-extras.md) §4–6 |
-| 13 | Tests | How each rule is proven: pytest plus Playwright browser tests | each doc's Tests section |
-| 14 | Interview practice | Say each doc's interview answer out loud and answer its follow-up questions | each doc's last section |
+| 13 | Final pieces | Delivery time estimates, deliver-to switcher, changing contacts safely, help during an order, the gift tracking link, nutrition filters | [customer-final.md](customer-final.md) |
+| 14 | Tests | How each rule is proven: pytest plus Playwright browser tests | each doc's Tests section |
+| 15 | Interview practice | Say each doc's interview answer out loud and answer its follow-up questions | each doc's last section |
 
 ## The five ideas that come up again and again
 
@@ -34,9 +35,10 @@ This is the map of everything on the customer side of Bitezy. Learn it **one sto
 ```
 backend/app/routers.py        menu, search, meal details, cart, cart merge   (shared file)
 backend/app/customer_app.py   addresses, checkout, orders, cancel, wallet, help, account
-backend/tests/                test_meal_customization.py, test_cart_merge.py, test_customer_app.py, test_customer_extras.py
+backend/tests/                test_meal_customization.py, test_cart_merge.py, test_customer_app.py, test_customer_extras.py,
+                              test_account_linking.py, test_customer_final.py, test_full_delivery.py
 frontend/app/catalogue.tsx    menu, cart, screen switching
 frontend/app/meal-sheet.tsx   meal details sheet
 frontend/app/customer/        checkout, orders, account, address form
-frontend/tests/               meal-details, customer-journey, customer-extras (browser tests)
+frontend/tests/               meal-details, customer-journey, customer-extras, account-linking, customer-final (browser tests)
 ```
