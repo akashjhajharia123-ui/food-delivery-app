@@ -1,5 +1,6 @@
 """Admin-only extensions. No collection or validator changes."""
 import asyncio
+from datetime import timedelta, timezone
 from typing import Literal
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException
@@ -30,6 +31,98 @@ async def overview():
     counts = await asyncio.gather(*(col.count_documents(query) for _, col, query in queries))
     recent = await db.orders.find({}, {"order_no":1,"status":1,"bill.total_paise":1,"created_at":1}).sort("created_at",-1).limit(8).to_list(8)
     return {"counts":dict(zip((k for k,_,_ in queries), counts)), "recent_orders":document(recent)}
+
+
+# Reporting follows Bitezy's Indian business calendar, while MongoDB stores UTC.
+REPORTING_TZ = timezone(timedelta(hours=5, minutes=30))
+LIVE_STATUSES = ("placed", "accepted", "preparing", "ready", "picked_up")
+
+
+async def daily_totals(collection, pipeline, timestamp, amount=None):
+    group = {
+        "_id": {"$dateToString": {
+            "format": "%Y-%m-%d", "date": timestamp, "timezone": "+05:30",
+        }},
+        "count": {"$sum": 1},
+    }
+    if amount is not None:
+        group["amount_paise"] = {"$sum": amount}
+    cursor = await collection.aggregate([*pipeline, {"$group": group}])
+    return await cursor.to_list(None)
+
+
+def terminal_order_events(status, time_range):
+    # Find orders whose final state matches, then count their latest transition
+    # once, even if a status-history entry was accidentally repeated.
+    return [
+        {"$match": {"status": status, "status_history": {
+            "$elemMatch": {"status": status, "at": time_range},
+        }}},
+        {"$unwind": "$status_history"},
+        {"$match": {"status_history.status": status}},
+        {"$group": {
+            "_id": "$_id", "at": {"$max": "$status_history.at"},
+            "bill_paise": {"$first": "$bill.total_paise"},
+        }},
+        {"$match": {"at": time_range}},
+    ]
+
+
+@portal.get("/metrics")
+async def dashboard_metrics(period: Literal["today", "7d", "30d"] = "7d"):
+    """Read-only reports; amounts are integer paise, not net revenue."""
+    db = get_db()
+    now = utcnow()
+    days = {"today": 1, "7d": 7, "30d": 30}[period]
+    local_midnight = now.astimezone(REPORTING_TZ).replace(
+        hour=0, minute=0, second=0, microsecond=0,
+    )
+    start = local_midnight - timedelta(days=days - 1)
+    time_range = {"$gte": start.astimezone(timezone.utc), "$lt": now}
+    placed, delivered, cancelled, refunds, live = await asyncio.gather(
+        daily_totals(db.orders, [{"$match": {"created_at": time_range}}], "$created_at"),
+        daily_totals(db.orders, terminal_order_events("delivered", time_range),
+                     "$at", "$bill_paise"),
+        daily_totals(db.orders, terminal_order_events("cancelled", time_range), "$at"),
+        daily_totals(db.wallet_transactions, [{"$match": {
+            "created_at": time_range, "type": "credit", "reason": "refund",
+        }}], "$created_at", "$amount_paise"),
+        asyncio.gather(*(db.orders.count_documents({"status": status})
+                         for status in LIVE_STATUSES)),
+    )
+
+    daily = {
+        (start.date() + timedelta(days=offset)).isoformat(): {
+            "orders_placed": 0, "orders_delivered": 0, "orders_cancelled": 0,
+            "delivered_billings_paise": 0, "refund_count": 0, "refunds_paise": 0,
+        } for offset in range(days)
+    }
+    for rows, count_key, amount_key in (
+        (placed, "orders_placed", None),
+        (delivered, "orders_delivered", "delivered_billings_paise"),
+        (cancelled, "orders_cancelled", None),
+        (refunds, "refund_count", "refunds_paise"),
+    ):
+        for row in rows:
+            bucket = daily[row["_id"]]
+            bucket[count_key] = row["count"]
+            if amount_key:
+                bucket[amount_key] = row["amount_paise"]
+
+    totals = {key: sum(day[key] for day in daily.values())
+              for key in next(iter(daily.values()))}
+    count = totals["orders_delivered"]
+    totals["average_delivered_bill_paise"] = (
+        totals["delivered_billings_paise"] // count if count else 0
+    )
+    return document({
+        "period": period, "timezone": "Asia/Kolkata",
+        "from": start, "as_of": now,
+        "live_orders": dict(zip(LIVE_STATUSES, live)),
+        "totals": totals,
+        "daily": [{"date": date, **values} for date, values in daily.items()],
+    })
+
 
 @portal.get("/catalog")
 async def catalog():

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Activity, Archive, ArrowLeft, CheckCircle2, ChevronRight, CircleHelp, ClipboardList, CreditCard, LayoutDashboard, LogOut, Menu, Package, Plus, RefreshCw, Search, Settings, ShieldCheck, Star, Users, Utensils, Wallet, X } from "lucide-react";
 import { BASE, api, ApiError, date, label, rupees, type User } from "./lib";
+import { DashboardMetrics, type DashboardReport, type ReportPeriod } from "./dashboard";
 
 type Doc = { _id:string; [k:string]:any };
 type Data = Record<string,any>;
@@ -126,12 +127,26 @@ function Portal({user,onLogout,onExpired}:{user:User;onLogout:()=>Promise<void>;
   const [view,setView]=useState<View>("Dashboard");const [data,setData]=useState<Data>({});const [loading,setLoading]=useState(true);const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [success,setSuccess]=useState("");const [query,setQuery]=useState("");const [filter,setFilter]=useState("all");const [side,setSide]=useState(false);const [financeTab,setFinanceTab]=useState("deposits");
   const [modal,setModal]=useState<{kind:"meal"|"catalog"|"order"|"detail"|"wallet"|"refund"|"photo"|"files";row?:Doc}|null>(null);
   const [prep,setPrep]=useState("30"); const requestId=useRef(0);const pending=useRef(false);
+  const [reportPeriod,setReportPeriod]=useState<ReportPeriod>("7d");
+  const activeRequest=useRef<number|null>(null);
   const close=useCallback(()=>setModal(null),[]);
-  const load=useCallback(async()=>{
-    const id=++requestId.current;setLoading(true);setError("");
+  const load=useCallback(async(quiet=false)=>{
+    if(quiet&&activeRequest.current!==null)return;
+    const id=++requestId.current;activeRequest.current=id;
+    if(!quiet){setLoading(true);setError("");}
     try{
       let result:Data;
-      if(view==="Dashboard")result=await api("/admin/portal/overview");
+      if(view==="Dashboard"){
+        const [overview,report]=await Promise.all([
+          api<Data>("/admin/portal/overview"),
+          api<DashboardReport>("/admin/portal/metrics?period="+reportPeriod)
+            .then(metrics=>({metrics})).catch(e=>{
+              if(e instanceof ApiError&&e.status===401)throw e;
+              return {metricsError:errText(e)};
+            }),
+        ]);
+        result={...overview,...report};
+      }
       else if(view==="Meals"){const [meals,catalog]=await Promise.all([api<Doc[]>("/admin/menu-items"),api<Data>("/admin/portal/catalog")]);result={rows:meals,...catalog};}
       else if(view==="Categories"||view==="Cuisines"){const c=await api<Data>("/admin/portal/catalog");result={rows:c[view.toLowerCase()]};}
       else if(view==="Orders"){result={rows:await api("/admin/orders"+(filter!=="all"?"?status="+encodeURIComponent(filter):""))};}
@@ -141,12 +156,20 @@ function Portal({user,onLogout,onExpired}:{user:User;onLogout:()=>Promise<void>;
       else if(view==="Settings")result={record:await api("/admin/settings")};
       else if(view==="Complaints")result={rows:await api("/admin/complaints"+(filter!=="all"?"?status="+encodeURIComponent(filter):""))};
       else {const route={"Alerts":"/admin/alerts","Audit logs":"/admin/audit-logs","Data requests":"/admin/portal/requests"}[view as "Alerts"|"Audit logs"|"Data requests"];result={rows:await api(route)};}
-      if(id===requestId.current)setData(result);
+      if(id===requestId.current){setData(result);setError("");}
     }catch(e){if(id===requestId.current){if(e instanceof ApiError&&e.status===401)onExpired();else setError(errText(e));}}
-    finally{if(id===requestId.current)setLoading(false);}
-  },[view,filter,onExpired]);
-  useEffect(()=>{setData({});void load();return ()=>{requestId.current++;};},[load]);
-  function go(v:View){setView(v);setQuery("");setFilter("all");setSuccess("");setError("");setSide(false);setModal(null);}
+    finally{if(id===requestId.current){activeRequest.current=null;setLoading(false);}}
+  },[view,filter,reportPeriod,onExpired]);
+  useEffect(()=>{setData({});void load();return ()=>{requestId.current++;activeRequest.current=null;};},[load]);
+  // Poll only the visible dashboard. Quiet refreshes preserve the current screen.
+  useEffect(()=>{
+    if(view!=="Dashboard")return;
+    const refresh=()=>{if(document.visibilityState==="visible")void load(true);};
+    const timer=window.setInterval(refresh,30000);
+    document.addEventListener("visibilitychange",refresh);
+    return ()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+  },[view,load]);
+  function go(v:View,status="all"){setView(v);setQuery("");setFilter(status);setSuccess("");setError("");setSide(false);setModal(null);}
   const mutate:Mutation=async(path,method,body)=>{
     if(pending.current)return false;pending.current=true;setBusy(true);setError("");setSuccess("");
     try{await api(path,method,body);setSuccess("Saved successfully.");await load();return true;}
@@ -161,8 +184,11 @@ function Portal({user,onLogout,onExpired}:{user:User;onLogout:()=>Promise<void>;
   const button=(text:string,fn:()=>void,style="secondary")=><button className={"small "+style} disabled={busy} onClick={fn}>{text}</button>;
   let content:ReactNode=null;
   if(view==="Dashboard"){
-    const counts=data.counts??{};const tiles=[["Pending orders","placed","Orders"],["Active orders","active_orders","Orders"],["Delivered","delivered","Orders"],["Pending approvals","partners_pending","Delivery partners"],["Customers","customers","Customers"],["Menu items","meals","Meals"],["Sold out","sold_out","Meals"],["Open complaints","complaints","Complaints"],["Pending deposits","deposits","Finance"]] as const;
-    content=<><div className="stats">{tiles.map(([t,k,v])=><button className="stat" key={k} onClick={()=>go(v)}><span>{t}</span><strong>{counts[k]??"—"}</strong><ChevronRight size={17}/></button>)}</div><section className="panel"><div className="panel-title"><h2>Recent orders</h2>{button("View orders",()=>go("Orders"))}</div><Table rows={asRows(data.recent_orders)} columns={[{name:"Order",render:r=>r.order_no},{name:"Status",render:r=><Status value={r.status}/>},{name:"Total",render:r=>rupees(r.bill?.total_paise)},{name:"Created",render:r=>date(r.created_at)}]}/></section></>;
+    const counts=data.counts??{};const tiles=[["Pending orders","placed","Orders"],["Active orders","active_orders","Orders"],["Delivered (all time)","delivered","Orders"],["Pending approvals","partners_pending","Delivery partners"],["Customers","customers","Customers"],["Menu items","meals","Meals"],["Sold out","sold_out","Meals"],["Open complaints","complaints","Complaints"],["Pending deposits","deposits","Finance"]] as const;
+    content=<><div className="stats">{tiles.map(([t,k,v])=><button className="stat" key={k} onClick={()=>go(v,k==="placed"?"placed":k==="delivered"?"delivered":k==="complaints"?"open":"all")}><span>{t}</span><strong>{counts[k]??"—"}</strong><ChevronRight size={17}/></button>)}</div>
+      <DashboardMetrics report={data.metrics} error={data.metricsError} period={reportPeriod}
+        onPeriod={setReportPeriod} openOrders={status=>go("Orders",status)}/>
+      <section className="panel"><div className="panel-title"><h2>Recent orders</h2>{button("View orders",()=>go("Orders"))}</div><Table rows={asRows(data.recent_orders)} columns={[{name:"Order",render:r=>r.order_no},{name:"Status",render:r=><Status value={r.status}/>},{name:"Total",render:r=>rupees(r.bill?.total_paise)},{name:"Created",render:r=>date(r.created_at)}]}/></section></>;
   }else if(view==="Meals"){
     content=<section className="panel"><div className="panel-title"><h2>Menu catalogue</h2><button onClick={()=>setModal({kind:"meal"})}><Plus size={17}/> Add item</button></div>
       <Table rows={rows.filter(r=>filter==="all"||(filter==="deleted"?r.deleted:!r.deleted&&(filter==="available"?r.in_stock:!r.in_stock)))} columns={[{name:"Meal",render:r=><><strong>{r.name}</strong><small>{r.restaurant_name} · {r.item_type??"meal"}</small></>},{name:"Cuisine",render:r=>cuisines.find(x=>x._id===r.cuisine_id)?.name??"—"},{name:"Price",render:r=>rupees(r.price_paise)},{name:"Stock",render:r=><Status value={r.deleted?"deleted":r.in_stock?"available":"sold out"}/>},{name:"Actions",render:r=>r.deleted?"Archived":<div className="actions">{button("Edit",()=>setModal({kind:"meal",row:r}))}{button(r.photo_file_id?"Photo":"Add photo",()=>setModal({kind:"photo",row:r}))}{button(r.in_stock?"Sell out":"Restock",()=>void mutate("/admin/menu-items/"+r._id,"PATCH",{in_stock:!r.in_stock}))}{button("Archive",()=>{if(window.confirm("Archive this item? It will no longer be orderable."))void mutate("/admin/menu-items/"+r._id,"DELETE");},"danger")}</div>}]}/>

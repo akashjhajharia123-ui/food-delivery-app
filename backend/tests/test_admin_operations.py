@@ -1,5 +1,6 @@
 """Integration tests; use the existing disposable food_delivery_test replica set."""
 import pytest
+from datetime import timedelta, timezone
 from uuid import uuid4
 from app.db.mongo import get_db
 from app.routers import new_doc,utcnow
@@ -72,3 +73,71 @@ async def test_operations_require_admin(client):
     assert (await client.post("/admin/ops/wallet-adjust",json={})).status_code==401
     user=await sign_up_customer(client)
     assert (await client.post("/admin/ops/accounts/"+user.json()["data"]["user"]["id"]+"/block",json={"reason":"No"})).status_code==403
+
+
+async def test_dashboard_metrics_permissions_and_period(client):
+    url = "/admin/portal/metrics"
+    assert (await client.get(url)).status_code == 401
+    await sign_up_customer(client)
+    assert (await client.get(url)).status_code == 403
+    assert (await client.post("/auth/login", json=ADMIN)).status_code == 200
+    assert (await client.get(url + "?period=forever")).status_code == 422
+    for period, days in (("today", 1), ("7d", 7), ("30d", 30)):
+        response = await client.get(url + "?period=" + period)
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["timezone"] == "Asia/Kolkata"
+        assert len(data["daily"]) == days
+        assert all(value == 0 for value in data["totals"].values())
+        assert all(value == 0 for value in data["live_orders"].values())
+        assert all(value == 0 for day in data["daily"]
+                   for key, value in day.items() if key != "date")
+
+
+async def test_dashboard_metrics_event_dates_and_refund_ledger(client):
+    customer = await customer_and_admin(client)
+    db = get_db()
+    ist = timezone(timedelta(hours=5, minutes=30))
+    today = utcnow().astimezone(ist).replace(hour=0, minute=0, second=0, microsecond=0)
+    yesterday = today - timedelta(days=1) + timedelta(hours=12)
+    older = yesterday - timedelta(days=9)
+
+    # Delivered and cancelled yesterday, but placed outside the report window.
+    for status in ("delivered", "cancelled"):
+        order = await seeded_order(customer, status)
+        history = [{"status": "placed", "at": older, "by_user_id": customer},
+                   {"status": status, "at": yesterday, "by_user_id": customer},
+                   {"status": status, "at": yesterday + timedelta(minutes=1),
+                    "by_user_id": customer}]
+        await db.orders.update_one({"_id": order}, {"$set": {
+            "created_at": older, "status_history": history,
+        }})
+    current = await seeded_order(customer, "preparing")
+    await db.orders.update_one({"_id": current}, {"$set": {
+        "created_at": yesterday,
+    }})
+
+    for reason, amount, at in (
+        ("refund", 1200, yesterday), ("refund", 300, yesterday),
+        ("refund", 999, older), ("admin_adjust", 800, yesterday),
+    ):
+        await db.wallet_transactions.insert_one(new_doc(
+            user_id=customer, type="credit", reason=reason, amount_paise=amount,
+            balance_after_paise=amount, idempotency_key=str(uuid4()),
+            created_at=at,
+        ))
+
+    response = await client.get("/admin/portal/metrics?period=7d")
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["totals"] == {
+        "orders_placed": 1, "orders_delivered": 1, "orders_cancelled": 1,
+        "delivered_billings_paise": 9000, "refund_count": 2,
+        "refunds_paise": 1500, "average_delivered_bill_paise": 9000,
+    }
+    assert data["live_orders"]["preparing"] == 1
+    day = next(row for row in data["daily"]
+               if row["date"] == yesterday.date().isoformat())
+    assert day["orders_delivered"] == 1
+    assert day["orders_cancelled"] == 1
+    assert day["refunds_paise"] == 1500
