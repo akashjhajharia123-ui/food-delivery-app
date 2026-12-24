@@ -43,7 +43,8 @@ async def journey(client, body_extra=None, mobile_only=True):
 
     await make_partner(client)
     assert (await client.post("/auth/login", json=RIDER)).status_code == 200
-    await client.patch("/partner/status", json={"online": True})
+    # Going online needs location sharing (partner rules from PR #3; older code ignores the location).
+    await client.patch("/partner/status", json={"online": True, "location": {"latitude": 19.1176, "longitude": 72.9081}})
     assert (await client.post(f"/partner/orders/{order['_id']}/accept")).status_code == 200
     picked = await client.post(f"/partner/orders/{order['_id']}/picked-up")
     assert picked.status_code == 200, picked.text
