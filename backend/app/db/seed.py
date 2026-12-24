@@ -52,6 +52,15 @@ DETAILS = {
     "Masala Dosa": {"description": "Crisp dosa with spiced potato filling, sambar and coconut chutney.",
                     "option_groups": [], "add_ons": [extra("Extra chutney", 1500), extra("Butter", 2000)]},
 }
+# Approximate nutrition per regular serving (sample data). Admin can edit later; the customer app shows
+# "Under 500 kcal" and "High protein" filters whenever meals have it.
+NUTRITION = {
+    "Margherita Pizza": (620, 24), "Paneer Tikka Pizza": (720, 30), "Chicken Biryani": (680, 32),
+    "Veg Dum Biryani": (540, 12), "Classic Cheeseburger": (560, 28), "Aloo Tikki Burger": (430, 10),
+    "Masala Dosa": (390, 8), "Egg Hakka Noodles": (480, 16), "Gulab Jamun (2 pcs)": (300, 4),
+}
+
+
 COMBO = ("Pizza and burger combo", "Basil & Brick", ["Margherita Pizza", "Aloo Tikki Burger"], 32900)
 
 
@@ -81,6 +90,7 @@ async def seed() -> dict:
         doc = await upsert(db.menu_items, {"name": name, "restaurant_name": label}, {
             "item_type": "meal", "cuisine_id": cuisines[cuisine], "category_ids": [categories[category]],
             "price_paise": price, "food_type": food_type, "in_stock": in_stock, "deleted": False,
+            "nutrition": {"calories": NUTRITION[name][0], "protein_g": NUTRITION[name][1]},
             **DETAILS.get(name, {})})
         meals[name] = doc
     name, label, parts, price = COMBO

@@ -3,6 +3,7 @@
 Uses the shared collections and order statuses exactly as they are (placed → accepted → preparing →
 ready → picked_up → delivered, or cancelled). Admin and partner routes live elsewhere.
 """
+import hashlib
 import hmac
 import math
 import re
@@ -20,7 +21,9 @@ from pymongo.errors import DuplicateKeyError
 from app.admin_operations import atomic, balance_change, order_money
 from app.core.config import settings
 from app.core.demo import demo_allowed
+from app.core.security import verify_password
 from app.email_auth import password_hash
+from starlette.concurrency import run_in_threadpool
 from app.core.deps import public_user, require_role
 from app.core.responses import EnvelopeRoute
 from app.core.secure_fields import protect_text, reveal_text
@@ -72,9 +75,34 @@ async def address_doc(payload: AddressInput) -> dict:
             "location": {"type": "Point", "coordinates": point}}
 
 
+PREP_MIN, HANDOVER_MIN, MIN_PER_KM = 20, 5, 4     # demo assumptions: kitchen time, pickup handover, city riding
+
+
+def eta_range(km: float, prep: int | None = None) -> list[int]:
+    """A friendly range like 30-40 minutes: kitchen time + handover + about 4 minutes per km."""
+    low = (prep or PREP_MIN) + HANDOVER_MIN + math.ceil(km * MIN_PER_KM)
+    low = 5 * math.ceil(low / 5)
+    return [low, low + 10]
+
+
 def addresses_out(user: dict) -> list:
     # The first saved address is the default one.
     return [{**document(a), "is_default": i == 0} for i, a in enumerate(user.get("addresses", []))]
+
+
+@customer_app.get("/delivery-estimate")
+async def delivery_estimate(address_id: str | None = None, user: dict = Customer):
+    """Time and fee to an address (the default one if none is given), for the menu header."""
+    saved = user.get("addresses", [])
+    address = next((a for a in saved if str(a["_id"]) == address_id), None) if address_id else (saved[0] if saved else None)
+    if not address:
+        return None
+    config = await pickup_point()
+    fees = config.get("fees", {})
+    km = km_between(config["default_pickup_address"]["location"]["coordinates"], address["location"]["coordinates"])
+    return {"address_id": str(address["_id"]), "label": address["label"], "line": address["line"], "distance_km": round(km, 1),
+            "eta_min": eta_range(km),
+            "delivery_fee_paise": max(int(fees.get("min_delivery_paise", 2000)), round(km * int(fees.get("delivery_per_km_paise", 800))))}
 
 
 @customer_app.get("/addresses")
@@ -237,7 +265,7 @@ async def build_checkout(user: dict, payload: CheckoutInput, session=None) -> di
     balance = int(user.get("wallet_balance_paise", 0))
     return {"cart": cart, "items": items, "address": address, "bill": bill, "tip_paise": payload.tip_paise,
             "payable_paise": payable, "distance_km": round(km, 1), "wallet_balance_paise": balance,
-            "wallet_enough": balance >= payable, "mobile_verified": bool(user.get("phone_verified_at"))}
+            "wallet_enough": balance >= payable, "mobile_verified": bool(user.get("phone_verified_at")), "eta_min": eta_range(km)}
 
 
 def checkout_out(data: dict) -> dict:
@@ -263,9 +291,9 @@ async def place_order(payload: PlaceOrderInput, user: dict = Customer,
 
     async def work(session):
         # Same key again (a retry after a slow network): return the order we already made.
-        earlier = await db.orders.find_one({"customer_id": user["_id"], "client_key": key}, session=session)
+        earlier = await db.orders.find_one({"customer_id": user["_id"], "client_key": key}, {"tracking_token_hash": 0}, session=session)
         if earlier:
-            return {"order": document(earlier), "replayed": True}
+            return {"order": document(earlier), "replayed": True, "track_token": None}
         fresh = await db.users.find_one({"_id": user["_id"]}, session=session)
         data = await build_checkout(fresh, payload, session)
         if data["bill"]["total_paise"] != payload.expected_total_paise:
@@ -280,8 +308,10 @@ async def place_order(payload: PlaceOrderInput, user: dict = Customer,
             await db.wallet_transactions.insert_one(new_doc(
                 user_id=user["_id"], type="debit", amount_paise=data["payable_paise"], reason="order_payment",
                 order_id=order_id, balance_after_paise=balance, idempotency_key=f"order:{order_no}"), session=session)
+        track_token = secrets.token_urlsafe(24) if payload.recipient else None
         order = new_doc(
             _id=order_id, order_no=order_no, customer_id=user["_id"], partner_id=None, client_key=key,
+            tracking_token_hash=hashlib.sha256(track_token.encode()).hexdigest() if track_token else None,
             items=data["items"], bill=data["bill"], tip_paise=data["tip_paise"],
             payment={"method": payload.payment_method, "wallet_used_paise": data["payable_paise"] if wallet else 0,
                      "to_collect_paise": 0 if wallet else data["payable_paise"], "status": "paid" if wallet else "pending"},
@@ -305,15 +335,18 @@ async def place_order(payload: PlaceOrderInput, user: dict = Customer,
         await db.notifications.insert_one(new_doc(user_id=user["_id"], type="order_status", title="Order placed",
                                                   body=f"Order {order_no}{when_text} is waiting for the kitchen to accept it.",
                                                   order_id=order_id, link=f"/orders/{order_id}", read=False), session=session)
-        return {"order": document(order), "replayed": False}
+        return {"order": document({k: v for k, v in order.items() if k != "tracking_token_hash"}), "replayed": False,
+                "track_token": track_token}
 
     result = await atomic(work)
     if payload.recipient and not result["replayed"]:
         # Demo tracking message to the person receiving the food (simulated SMS, never sent for real).
         gift = f' Message: "{payload.gift_message.strip()}"' if payload.gift_message.strip() else ""
+        link = f"{settings.frontend_url.rstrip('/')}/track/{result['track_token']}"
         await write_fake_message("sms", payload.recipient.phone, "Food is on its way to you",
-                                 f"{user.get('name') or 'Someone'} ordered food for you on Bitezy (order {result['order']['order_no']}).{gift}",
+                                 f"{user.get('name') or 'Someone'} ordered food for you on Bitezy (order {result['order']['order_no']}).{gift} Track it: {link}",
                                  order_id=ObjectId(result["order"]["_id"]))
+    result.pop("track_token", None)    # only the recipient's text carries the link
     return result
 
 
@@ -351,8 +384,15 @@ async def my_order(order_id: str, user: dict = Customer):
     order = await db.orders.find_one({"_id": oid(order_id), "customer_id": user["_id"]})
     if not order:
         raise HTTPException(404, "Order not found.")
-    result = document({k: v for k, v in order.items() if k not in ("client_key", "quoted_earnings_paise", "quoted_rates")})
+    result = document({k: v for k, v in order.items() if k not in ("client_key", "quoted_earnings_paise", "quoted_rates", "tracking_token_hash")})
     result["can_cancel"] = order["status"] == "placed"
+    if order["status"] in ACTIVE:
+        # Expected arrival: the scheduled time, or kitchen time (as set on accept) plus the ride.
+        start = order.get("scheduled_for") or finished_at(order, "accepted") or order["created_at"]
+        km = km_between(order["pickup_address"]["location"]["coordinates"], order["address"]["location"]["coordinates"])
+        low, high = eta_range(km, order.get("prep_time_min"))
+        result["arrive_between"] = [document(start + timedelta(minutes=0 if order.get("scheduled_for") else low)),
+                                    document(start + timedelta(minutes=15 if order.get("scheduled_for") else high))]
     result["can_review_food"] = order["status"] == "delivered" and "food_review" not in order
     result["can_review_partner"] = order["status"] == "delivered" and bool(order.get("partner_id")) and "partner_review" not in order
     ended = finished_at(order, order["status"]) if order["status"] in ("delivered", "cancelled") else None
@@ -462,6 +502,10 @@ async def raise_complaint(payload: ComplaintInput, user: dict = Customer):
             raise HTTPException(409, "You can dispute a payment once the order is delivered or cancelled.")
         if now - ended.replace(tzinfo=None) > timedelta(days=30):
             raise HTTPException(409, "Payment disputes must be raised within 30 days.")
+    elif order["status"] in ACTIVE:
+        # While the order is on its way, only "it's late" or "something else" makes sense.
+        if payload.type not in ("late", "other"):
+            raise HTTPException(409, "While your order is on its way you can report a delay or something else.")
     else:
         delivered = finished_at(order, "delivered")
         if order["status"] != "delivered" or not delivered:
@@ -524,7 +568,7 @@ async def my_complaints(user: dict = Customer):
 async def export_my_data(user: dict = Customer):
     """Everything we store about the customer, as one JSON download (no passwords or secret hashes)."""
     db, me = get_db(), user["_id"]
-    hide = {"client_key": 0, "delivery_otp_hash": 0}
+    hide = {"client_key": 0, "delivery_otp_hash": 0, "tracking_token_hash": 0}
     return {
         "exported_at": utcnow().isoformat(),
         "profile": {**public_user(user), "addresses": addresses_out(user), "wallet_balance_paise": int(user.get("wallet_balance_paise", 0)),
@@ -724,6 +768,7 @@ def send_allowed(pending: dict | None, now: datetime) -> None:
 class PhoneInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     phone: str
+    current_password: str | None = Field(default=None, max_length=72)   # needed to replace a verified number
 
     @field_validator("phone")
     @classmethod
@@ -742,7 +787,7 @@ async def start_phone_link(payload: PhoneInput, user: dict = Customer):
     if user.get("phone") == payload.phone and user.get("phone_verified_at"):
         raise HTTPException(409, "This number is already verified on your account.")
     if user.get("phone_verified_at"):
-        raise HTTPException(409, "Your account already has a verified mobile number.")
+        await confirm_password(user, payload.current_password)   # replacing a number: prove it's really you
     db, now = get_db(), utcnow().replace(tzinfo=None)
     pending = user.get("pending_phone") or {}
     send_allowed(pending, now)
@@ -791,7 +836,14 @@ async def finish_phone_link(payload: CodeInput, user: dict = Customer):
 class EmailLinkInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: EmailStr
-    password: str | None = Field(default=None, max_length=72)   # needed when the account has no password yet
+    password: str | None = Field(default=None, max_length=72)   # new password, when the account has none yet
+    current_password: str | None = Field(default=None, max_length=72)   # needed to replace an email
+
+
+async def confirm_password(user: dict, given: str | None) -> None:
+    """Changing a verified contact needs the current password, when the account has one."""
+    if user.get("password_hash") and not (given and await run_in_threadpool(verify_password, given, user["password_hash"])):
+        raise HTTPException(403, "Enter your current password to change this.")
 
 
 class TokenInput(BaseModel):
@@ -802,8 +854,10 @@ class TokenInput(BaseModel):
 @customer_app.post("/account/email")
 async def start_email_link(payload: EmailLinkInput, user: dict = Customer):
     """Send a one-time verification link to the email the customer wants on their account."""
+    if user.get("email") and str(payload.email).lower() == user["email"]:
+        raise HTTPException(409, "This email is already on your account.")
     if user.get("email"):
-        raise HTTPException(409, "Your account already has an email address.")
+        await confirm_password(user, payload.current_password)
     if not (user.get("name") or "").strip():
         raise HTTPException(422, "Add your name first.")
     db, now = get_db(), utcnow().replace(tzinfo=None)
@@ -833,7 +887,7 @@ async def finish_email_link(payload: TokenInput, user: dict = Customer):
         raise HTTPException(400, "This link is invalid or expired. Ask for a new one.")
     try:
         updated = await db.users.find_one_and_update(
-            {"_id": user["_id"], "pending_email.token_hash": pending["token_hash"], "email": {"$exists": False}},
+            {"_id": user["_id"], "pending_email.token_hash": pending["token_hash"]},
             {"$set": {"email": pending["email"], "email_verified_at": now, "password_hash": pending["password_hash"], "updated_at": now},
              "$unset": {"pending_email": ""}}, return_document=True)
     except DuplicateKeyError:
@@ -873,3 +927,30 @@ async def account_demo_inbox(request: Request, user: dict = Customer):
             out.append({"channel": "email", "to": email["email"], "body": "Confirm this email for your Bitezy account.",
                         "token": reveal_text(mail["body"])})
     return out
+
+
+# ---------- public tracking page for a gift recipient ----------
+
+tracking = APIRouter(prefix="/track", route_class=EnvelopeRoute)
+
+
+@tracking.get("/{token}")
+async def track_order(token: str):
+    """What the person receiving a gift may see: progress, what's coming and the message.
+    No customer details, no address, and no prices when the sender hid them."""
+    if not 20 <= len(token) <= 64:
+        raise HTTPException(404, "Tracking link not found.")
+    order = await get_db().orders.find_one({"tracking_token_hash": hashlib.sha256(token.encode()).hexdigest()})
+    if not order:
+        raise HTTPException(404, "Tracking link not found.")
+    hide = order.get("hide_prices", False)
+    view = {"order_no": order["order_no"], "status": order["status"], "recipient_name": (order.get("recipient") or {}).get("name"),
+            "gift_message": order.get("gift_message") or "", "scheduled_for": document(order.get("scheduled_for")),
+            "timeline": [{"status": h["status"], "at": document(h["at"])} for h in order.get("status_history", [])
+                         if h.get("event") != "claimed"],
+            "items": [{"name": i["name"], "qty": i["qty"], **({} if hide else {"price_paise": i["line_total_paise"]})} for i in order["items"]],
+            "prices_hidden": hide}
+    if not hide:
+        view["total_paise"] = order["bill"]["total_paise"] + order.get("tip_paise", 0)
+        view["to_collect_paise"] = order["payment"]["to_collect_paise"]
+    return view

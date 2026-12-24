@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     admin_email: str = ""
     admin_password: str = ""
     seed_demo_users: bool = True
+    frontend_url: str = "http://127.0.0.1:3000"   # used in demo tracking links
     cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
 
     @property
