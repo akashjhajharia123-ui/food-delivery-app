@@ -86,7 +86,11 @@ async def test_admin_can_set_pickup_address(client):
 
 async def test_setup_keeps_otp_codes_collection(client):
     db = mongo.get_db()
-    await db.otp_codes.insert_one({"phone": "+919800000000"})
+    import uuid
+    response = await client.post("/auth/otp/request",
+        json={"phone": "9800000000", "device_id": str(uuid.uuid4())},
+        headers={"Idempotency-Key": str(uuid.uuid4())})
+    assert response.status_code == 200
     await indexes.setup()
     assert await db.otp_codes.count_documents({}) == 1
 
@@ -97,3 +101,14 @@ async def test_seed_can_run_twice_without_copies(client):
     await seed.seed()
     assert await db.menu_items.count_documents({}) == before == 10
     assert await db.users.count_documents({"role": "admin"}) == 1
+
+
+async def test_meal_details_returns_one_meal_and_rejects_bad_ids(client):
+    meals = (await client.get("/customer/meals")).json()["data"]
+    meal = (await client.get(f"/customer/meals/{meals[0]['_id']}")).json()
+    assert meal["success"] and meal["data"]["name"] == meals[0]["name"]
+    assert (await client.get("/customer/meals/not-an-id")).status_code == 422
+    assert (await client.get("/customer/meals/" + "0" * 24)).status_code == 404
+    combo = next(m for m in meals if m.get("item_type") == "combo")
+    details = (await client.get(f"/customer/meals/{combo['_id']}")).json()["data"]
+    assert len(details["combo_meals"]) == len(combo["item_ids"])

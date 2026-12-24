@@ -15,7 +15,15 @@ VALIDATORS = {name: {"$jsonSchema": shape} for name, shape in SHAPES.items()}
 RETIRED = ("restaurants", "deals", "coupons", "coupon_uses", "zones", "password_resets", "combos", "reviews", "refund_requests", "alerts")
 
 INDEXES = {
-    "users": [([("email", ASCENDING)], {"unique": True}), ([ ("role", ASCENDING), ("status", ASCENDING)], {}), ([ ("partner.last_location", GEOSPHERE)], {"sparse": True})],
+    "otp_codes": [([("phone", 1), ("purpose", 1)], {"unique": True}),
+                  ([("verification_id", 1)], {"unique": True}),
+                  ([("delete_at", 1)], {"expireAfterSeconds": 0})],
+    "rate_limits": [([("delete_at", 1)], {"expireAfterSeconds": 0})],
+    "users": [
+        ([(field, ASCENDING)], {"name": f"unique_{field}_when_present", "unique": True,
+                                "partialFilterExpression": {field: {"$type": "string"}}})
+        for field in ("email", "phone")
+    ] + [([ ("role", ASCENDING), ("status", ASCENDING)], {}), ([ ("partner.last_location", GEOSPHERE)], {"sparse": True})],
     "menu_items": [([ ("category_ids", ASCENDING)], {}), ([ ("name", TEXT), ("description", TEXT)], {})],
     "cuisines": [([("name", ASCENDING)], {"unique": True})],
     "categories": [([("name", ASCENDING)], {"unique": True})],
@@ -26,7 +34,7 @@ INDEXES = {
     "partner_earnings": [([("order_id", ASCENDING)], {"unique": True})],
     "complaints": [([("ticket_no", ASCENDING)], {"unique": True}), ([ ("order_id", ASCENDING)], {})],
     "notifications": [([("user_id", ASCENDING), ("created_at", DESCENDING)], {}), ([ ("created_at", ASCENDING)], {"expireAfterSeconds": 7776000})],
-    "fake_outbox": [([("created_at", ASCENDING)], {"expireAfterSeconds": 604800})],
+    "fake_outbox": [([("delete_at", 1)], {"expireAfterSeconds": 0}), ([("created_at", ASCENDING)], {"expireAfterSeconds": 604800})],
     "audit_logs": [([("actor_id", ASCENDING), ("created_at", DESCENDING)], {})],
     "data_requests": [([("user_id", ASCENDING), ("status", ASCENDING)], {})],
     "files": [([("metadata.owner_id", ASCENDING), ("metadata.kind", ASCENDING)], {})],
@@ -50,6 +58,11 @@ async def ensure_collection(database, name: str) -> None:
         await database.command({"collMod": name, "validator": VALIDATORS[name], "validationLevel": "strict", "validationAction": "error"})
     for keys, options in INDEXES.get(name, []):
         await database[name].create_index(keys, **options)
+    if name == "users":
+        # Replace the old constraint only after the new unique indexes exist.
+        old = (await database[name].index_information()).get("email_1", {})
+        if old.get("unique") and old.get("key") == [("email", 1)]:
+            await database[name].drop_index("email_1")
 
 
 async def setup() -> None:

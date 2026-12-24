@@ -17,7 +17,7 @@ export function MenuPreview({ user, note, selected, onSelect, onSignIn, onSignOu
 
   return <div>
     <header className="heading">
-      <h1 tabIndex={-1}>{user ? `Hi, ${user.name.split(' ')[0]}` : 'Browsing as guest'}</h1>
+      <h1 tabIndex={-1}>{user ? !user.name ? "You’re in!" : `Hi, ${user.name.split(' ')[0]}` : 'Browsing as guest'}</h1>
       <p className="subtitle">{user ? 'You’re signed in. Here’s what’s cooking today.' : 'Sign in when you’re ready to order.'}</p>
     </header>
     {note && <p className="notice" role="status">{note}</p>}

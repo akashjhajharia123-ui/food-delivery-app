@@ -6,7 +6,7 @@ import { api, rules, type ApiFail, type User } from './lib/api';
 
 export type Screen =
   | { name: 'welcome' } | { name: 'otp'; phone: string }
-  | { name: 'profile'; phone: string } | { name: 'email'; tab: 'signin' | 'create' }
+  | { name: 'profile'; phone: string; user: User } | { name: 'email'; tab: 'signin' | 'create' }
   | { name: 'check-email'; email: string } | { name: 'forgot' } | { name: 'reset'; token: string }
   | { name: 'guest' } | { name: 'home'; user: User; note?: string };
 
@@ -83,17 +83,19 @@ export function Welcome({ go, initial }: { go: Go; initial?: string }) {
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFail | null>(null);
+  const [terms, setTerms] = useState(false);
+  const [offers, setOffers] = useState(false);
   const valid = rules.isValidPhone(digits);
   const showInvalid = touched && digits.length > 0 && !valid;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setTouched(true);
-    if (!valid || busy) return;
+    if (!valid || !terms || busy) return;
     setBusy(true);
     const res = await api.requestOtp('+91' + digits);
     setBusy(false);
-    if (res.ok || res.error_code === 'OTP_COOLDOWN') go({ name: 'otp', phone: digits });
+    if (res.ok) go({ name: 'otp', phone: digits });
     else setError(res);
   }
 
@@ -112,12 +114,12 @@ export function Welcome({ go, initial }: { go: Go; initial?: string }) {
         {showInvalid ? 'Enter a valid 10-digit mobile number.' : 'Indian numbers only, for now.'}</p>
     </div>
     <Alert error={error} />
-    <Submit busy={busy} disabled={!valid}>Continue</Submit>
+    {valid && <Consent terms={terms} setTerms={setTerms} offers={offers} setOffers={setOffers} />}
+    <Submit busy={busy} disabled={!valid || !terms}>Continue</Submit>
     <div className="other-ways">
       <button type="button" className="link" onClick={() => go({ name: 'email', tab: 'signin' })}>Use email instead</button>
       <button type="button" className="link" onClick={() => go({ name: 'guest' })}>Explore as guest</button>
     </div>
-    <p className="legal">By continuing, you agree to our <a href="#terms">Terms</a> and <a href="#privacy">Privacy Policy</a>.</p>
   </form>;
 }
 
@@ -142,18 +144,21 @@ export function OtpStep({ go, phone, onSignedIn }: { go: Go; phone: string; onSi
     setBusy(false);
     if (res.ok) {
       if (res.data.result === 'signed_in') onSignedIn(res.data.user);
-      else go({ name: 'profile', phone });
+      else go({ name: 'profile', phone, user: res.data.user });
       return;
     }
     setError(res);
     setCode('');
-    if (res.error_code === 'OTP_VERIFY_BLOCKED') setLockedUntil(Date.now() + (res.retry_after ?? 900) * 1000);
+    if (['OTP_VERIFY_BLOCKED', 'OTP_VERIFICATION_BLOCKED'].includes(res.error_code)) setLockedUntil(Date.now() + (res.retry_after ?? 900) * 1000);
     else input.current?.focus();
   }
 
   async function resend() {
+    if (busy) return;
+    setBusy(true);
     setError(null);
     const res = await api.requestOtp('+91' + phone);
+    setBusy(false);
     if (res.ok) setResendAt(Date.now() + res.data.resend_after * 1000);
     else {
       setError(res);
@@ -190,41 +195,35 @@ export function OtpStep({ go, phone, onSignedIn }: { go: Go; phone: string; onSi
   </form>;
 }
 
-// ---------- 4. New mobile user: name and consent ----------
+// ---------- 4. New mobile user: optional name ----------
 
-export function ProfileStep({ go, phone, onSignedIn }: { go: Go; phone: string; onSignedIn: (u: User) => void }) {
+export function ProfileStep({ user, phone, onSignedIn }: { user: User; phone: string; onSignedIn: (u: User) => void }) {
   useFocusHeading();
   const [name, setName] = useState('');
-  const [terms, setTerms] = useState(false);
-  const [offers, setOffers] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiFail | null>(null);
-  const expired = error?.error_code === 'REGISTRATION_EXPIRED';
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
     if (!rules.isValidName(name)) return setError({ ok: false, error_code: 'INVALID_NAME', message: 'Enter your name using letters only.' });
-    if (!terms) return setError({ ok: false, error_code: 'TERMS_REQUIRED', message: 'Accept the Terms and Privacy Policy to create your account.' });
     setBusy(true);
-    const res = await api.registerMobile(name.trim(), terms, offers);
+    const res = await api.saveMobileName(name.trim());
     setBusy(false);
     if (res.ok) onSignedIn(res.data.user);
     else setError(res);
   }
 
   return <form onSubmit={submit} noValidate>
-    <Heading title="Welcome to Bitezy!" text={`${rules.maskPhone(phone)} is verified. One last step.`} />
+    <Heading title="Welcome to Bitezy!" text={`${rules.maskPhone(phone)} is verified. You can add your name now or at checkout.`} />
     <div className="field-group">
       <label htmlFor="name">Your name</label>
-      <input id="name" className="field" autoComplete="name" maxLength={60} value={name} disabled={expired}
+      <input id="name" className="field" autoComplete="name" maxLength={60} value={name} disabled={busy}
         onChange={e => { setName(e.target.value); setError(null); }} />
     </div>
-    <Consent terms={terms} setTerms={v => { setTerms(v); setError(null); }} offers={offers} setOffers={setOffers} />
     <Alert error={error} />
-    {expired
-      ? <button type="button" className="action primary" onClick={() => go({ name: 'welcome' })}>Verify number again</button>
-      : <Submit busy={busy}>Create account</Submit>}
+    <Submit busy={busy}>Save name</Submit>
+    <button type="button" className="action secondary" disabled={busy} onClick={() => onSignedIn(user)}>Skip for now</button>
   </form>;
 }
 
@@ -295,7 +294,7 @@ export function EmailStep({ go, tab, onSignedIn }: { go: Go; tab: 'signin' | 'cr
 export function CheckEmail({ email, go }: { email: string; go: Go }) {
   useFocusHeading();
   return <>
-    <Heading title="Check your inbox" text={<>We sent a verification link to <strong>{email}</strong>. Open it to finish creating your account.</>} />
+    <Heading title="Check your inbox" text={<>If <strong>{email}</strong> is new, open the link in Demo inbox. Already registered? Sign in or reset your password.</>} />
     <button className="action secondary" onClick={() => go({ name: 'email', tab: 'signin' })}>Back to sign in</button>
     <p className="demo-note">Demo: open the demo inbox below to find the link.</p>
   </>;

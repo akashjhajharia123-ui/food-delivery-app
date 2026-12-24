@@ -1,5 +1,8 @@
 """Test setup: every test run uses a separate database, food_delivery_test, never your normal data."""
 import os
+import secrets
+
+os.environ["OTP_SECRET"] = secrets.token_hex(32)
 
 os.environ.setdefault("MONGO_URL", os.environ.get("TEST_MONGO_URL", "mongodb://127.0.0.1:27017/?directConnection=true"))
 os.environ["DB_NAME"] = "food_delivery_test"
@@ -34,7 +37,11 @@ async def client():
 
 
 async def sign_up_customer(client, email="riya@example.com", password="riya-password-123"):
-    await client.post("/auth/register", json={"name": "Riya", "email": email, "password": password, "role": "customer"})
+    await client.post("/auth/register", json={"accept_terms": True, "name": "Riya", "email": email, "password": password, "role": "customer"})
+    from app.core.secure_fields import reveal_text
+    msg = await mongo.get_db().fake_outbox.find_one({"to": email, "action": "verify"})
+    assert (await client.post("/auth/email/verify", json={"token": reveal_text(msg["body"])})).status_code == 200
+    await client.post("/auth/logout")
     response = await client.post("/auth/login", json={"email": email, "password": password})
     assert response.status_code == 200, response.text
     return response

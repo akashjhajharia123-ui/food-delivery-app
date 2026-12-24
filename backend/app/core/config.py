@@ -5,11 +5,14 @@ class Settings(BaseSettings):
     mongo_url: str
     db_name: str = "food_delivery"
     jwt_secret: str
+    demo_sms_enabled: bool = False
+    otp_secret: str = ""
     jwt_expire_minutes: int = 60 * 24 * 7
     cookie_secure: bool = False
     admin_email: str = ""
     admin_password: str = ""
     seed_demo_users: bool = True
+    frontend_url: str = "http://127.0.0.1:3000"   # used in demo tracking links
     cors_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
 
     @property

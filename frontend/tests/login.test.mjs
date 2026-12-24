@@ -32,7 +32,7 @@ for (const [width, height] of sizes) {
     const { page, button, shot } = await open(t, width, height);
     assert.equal(await page.locator('body').evaluate(el => el.scrollWidth), width, 'no sideways scroll');
     await page.getByText('Log in or sign up with your mobile number.').waitFor();
-    await page.getByText(/By continuing, you agree to our Terms and Privacy Policy/).waitFor();
+    assert.ok(await button("Continue").isDisabled());
     await shot('welcome');
     await button('Show Chicken Biryani').click();
     await page.getByText('Dum House, ₹299').waitFor();
@@ -56,7 +56,10 @@ for (const [width, height] of sizes) {
     await page.getByText('Enter a valid 10-digit mobile number.').waitFor();
     assert.ok(await button('Continue').isDisabled());
     await phone.fill('91234 56789');
+    assert.ok(await button('Continue').isDisabled());
+    assert.equal(await page.getByLabel(/Send me offers/).isChecked(), false);
     await shot('phone');
+    await page.getByLabel(/I agree to the/).check();
     await button('Continue').click();
     await page.getByText('Sent to +91 91XXX XX789.').waitFor();
     await page.getByText(/Resend code in 0:(29|30)/).waitFor();
@@ -69,18 +72,33 @@ for (const [width, height] of sizes) {
     await page.getByLabel('6-digit code').fill(code);
     await page.getByRole('heading', { name: 'Welcome to Bitezy!' }).waitFor();
     await page.getByLabel('Your name').fill('Rahul');
-    await button('Create account').click();
-    await page.getByText('Accept the Terms and Privacy Policy to create your account.').waitFor();
-    await page.getByLabel(/I agree to the/).check();
-    assert.equal(await page.getByLabel(/Send me offers/).isChecked(), false);
     await shot('profile');
-    await button('Create account').click();
+    await button('Save name').click();
     await page.getByRole('heading', { name: 'Hi, Rahul' }).waitFor();
+  });
+
+  test(`skip name and return to menu at ${width}px`, async t => {
+    const { page, button, inbox } = await open(t, width, height);
+    await page.getByLabel('Mobile number').fill('9123456789');
+    await page.getByLabel(/I agree to the/).check();
+    await button('Continue').click();
+    await page.getByLabel('6-digit code').waitFor();
+    const code = (await inbox()).match(/\b(\d{6})\b/)[1];
+    await button('Close inbox').click();
+    await page.getByLabel('6-digit code').fill(code);
+    await button('Skip for now').click();
+    await button('Sign out').waitFor();
+    await page.reload();
+    await button('Sign out').click();
+    await page.getByLabel('Mobile number').waitFor();
+    await page.reload();
+    await page.getByLabel('Mobile number').waitFor();
   });
 
   test(`OTP lock after 5 wrong codes at ${width}px`, async t => {
     const { page, button } = await open(t, width, height);
     await page.getByLabel('Mobile number').fill('9988776655');
+    await page.getByLabel(/I agree to the/).check();
     await button('Continue').click();
     for (let i = 0; i < 5; i++) {
       await page.getByLabel('6-digit code').fill('999999'.slice(0, 5) + String(i)); // the real code is random; 1 in 200,000 chance of a hit
