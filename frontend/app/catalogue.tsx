@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Clock, Heart, Minus, Plus, ReceiptText, Search, ShoppingBag, Star, UserRound, Utensils, X } from 'lucide-react';
+import { ArrowRight, Check, Clock, Heart, MapPin, Minus, Plus, ReceiptText, Search, ShoppingBag, Star, UserRound, Utensils, X } from 'lucide-react';
 import { Brand } from './brand';
-import { account, catalogue, guestStore, mealPhoto, unitPrice, type CartLine, type Dish, type User } from './lib/api';
+import { account, catalogue, guestStore, mealPhoto, unitPrice, type Address, type CartLine, type Dish, type Estimate, type User } from './lib/api';
 import { MealSheet } from './meal-sheet';
 import { Checkout } from './customer/checkout';
 import { OrderDetail, OrdersList } from './customer/orders';
@@ -25,6 +25,10 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
   const [favOnly, setFavOnly] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
+  const [lowCal, setLowCal] = useState(false);
+  const [highProtein, setHighProtein] = useState(false);
+  const [places, setPlaces] = useState<Address[]>([]);
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [menu, setMenu] = useState<Dish[]>([]);
   const [results, setResults] = useState<Dish[]>([]);
   const [category, setCategory] = useState('');
@@ -71,6 +75,12 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
       setRecent(guestStore.get<string[]>('searches', []));
     }
   }, [user]);
+  // Addresses can change at checkout or in Account, so refresh them whenever the menu is shown again.
+  useEffect(() => {
+    if (!me || view.name !== 'menu') return;
+    account.addresses().then(r => r.ok && setPlaces(r.data));
+    account.estimate().then(r => r.ok && setEstimate(r.data));
+  }, [me, view.name]);
   function toggleVeg() {
     const next = !veg;
     setVeg(next);
@@ -92,6 +102,13 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
     const res = await account.favourite(id, on);
     if (res.ok) setFavs(new Set(res.data)); else setCartError(res.message);
   }
+  async function deliverTo(id: string) {
+    const res = await account.makeDefault(id);
+    if (!res.ok) return setCartError(res.message);
+    setPlaces(res.data);
+    const next = await account.estimate();
+    if (next.ok) setEstimate(next.data);
+  }
   function openMeal(m: Dish) { if (q.length >= 2) remember(q); setOpen(m); }
   useEffect(() => {
     let active = true;
@@ -111,6 +128,7 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
   const shown = (q.length >= 2 ? results : menu).filter(m =>
     (!category || m.category_ids.includes(category)) && (!veg || m.food_type === 'veg')
     && (!cuisine || m.cuisine_id === cuisine) && (!favOnly || favs.has(m._id))
+    && (!lowCal || (m.nutrition?.calories ?? Infinity) < 500) && (!highProtein || (m.nutrition?.protein_g ?? 0) >= 20)
     && (q.length !== 1 || m.name.toLowerCase().includes(q.toLowerCase())));
   shown.sort((a,b) => Number(b.in_stock)-Number(a.in_stock) ||
     (sort === 'default' ? 0 : (a.price_paise-b.price_paise)*(sort === 'low' ? 1 : -1)));
@@ -134,7 +152,7 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
     setItems(res.data.items);
     return null;
   }
-  const reset = () => {setCategory('');setCuisine('');setFavOnly(false);setQuery('');setSort('default');};
+  const reset = () => {setCategory('');setCuisine('');setFavOnly(false);setLowCal(false);setHighProtein(false);setQuery('');setSort('default');};
   async function update(id?:string) {
     setBusy(true); setCartError('');
     if (id) {
@@ -155,6 +173,13 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
       <button className="bag" onClick={()=>dialog.current?.showModal()}><ShoppingBag size={17}/>Cart <span aria-live="polite">{count}</span></button>
     </div></header>
     {note && view.name === 'menu' && <p role="status" className="notice">{note}</p>}
+    {me && view.name === 'menu' && <div className="deliver-to">
+      <MapPin size={16}/>
+      {places.length ? <label>Deliver to <select aria-label="Deliver to" value={places[0]._id} onChange={e=>deliverTo(e.target.value)}>
+          {places.map(p=><option key={p._id} value={p._id}>{p.label}: {p.line}</option>)}</select></label>
+        : <span>Add a delivery address at checkout</span>}
+      {estimate && <span className="eta"><Clock size={14}/>{estimate.eta_min[0]}–{estimate.eta_min[1]} min</span>}
+    </div>}
     {view.name === 'checkout' && <Checkout onBack={()=>setView({name:'menu'})}
       onPlaced={id=>{ setItems([]); setView({name:'order', id}); }}/>}
     {view.name === 'orders' && <OrdersList onBack={()=>setView({name:'menu'})} onOpen={id=>setView({name:'order', id})}/>}
@@ -185,6 +210,9 @@ export function Catalogue({ user, note, exit }: { user: User | null; note?: stri
     <div className="shop-tools"><h2>{q ? 'Search results' : favOnly ? 'Your favourites' : categories.find(c=>c._id===category)?.name || cuisines.find(c=>c._id===cuisine)?.name || 'On the menu'}</h2>
       <button aria-pressed={veg} onClick={toggleVeg}><i className="food-dot veg"/>{veg && <Check size={14}/>}Veg only</button>
       {me && <button aria-pressed={favOnly} onClick={()=>setFavOnly(!favOnly)}><Heart size={14}/>Favourites</button>}
+      {menu.some(m=>m.nutrition) && <>
+        <button aria-pressed={lowCal} onClick={()=>setLowCal(!lowCal)}>Under 500 kcal</button>
+        <button aria-pressed={highProtein} onClick={()=>setHighProtein(!highProtein)}>High protein</button></>}
       {!!cuisines.length && <select aria-label="Cuisine" value={cuisine} onChange={e=>setCuisine(e.target.value)}>
         <option value="">All cuisines</option>{cuisines.map(c=><option key={c._id} value={c._id}>{c.name}</option>)}</select>}
       <select aria-label="Sort meals" value={sort} onChange={e=>setSort(e.target.value)}>

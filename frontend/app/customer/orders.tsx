@@ -124,7 +124,10 @@ export function OrderDetail({ id, onBack, onReorder }: { id: string; onBack: () 
   const open = order.complaints.find(c => c.status === 'open');
   const foodWindow = !!order.complaint_open_until && parseTime(order.complaint_open_until) > new Date();
   const payWindow = !!order.dispute_open_until && parseTime(order.dispute_open_until) > new Date();
-  const choices = Object.entries(PROBLEMS).filter(([k]) => k === 'payment' ? payWindow : foodWindow);
+  const active = !['delivered', 'cancelled'].includes(order.status);
+  const choices = Object.entries(PROBLEMS).filter(([k]) =>
+    active ? ['late', 'other'].includes(k) : k === 'payment' ? payWindow : foodWindow);
+  const clock = (iso: string) => parseTime(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
   const chosen = choices.some(([k]) => k === problem) ? problem : choices[0]?.[0] ?? '';
 
   async function cancel() {
@@ -186,6 +189,7 @@ export function OrderDetail({ id, onBack, onReorder }: { id: string; onBack: () 
             {step.status === 'accepted' && order.status === 'accepted' && order.prep_time_min && <small>Ready in about {order.prep_time_min} min</small>}</span>
         </li>;
       })}</ol>}
+      {order.arrive_between && <p className="eta-line">Expected {clock(order.arrive_between[0])} – {clock(order.arrive_between[1])}</p>}
       {order.partner && <p className="partner"><strong>{order.partner.name ?? 'Your delivery partner'}</strong> is bringing your order.
         {order.partner.phone && <a href={'tel:' + order.partner.phone}><Phone size={14}/> Call</a>}</p>}
       {order.delivery_message && <p className="otp-note">{order.delivery_message}</p>}
@@ -240,7 +244,7 @@ export function OrderDetail({ id, onBack, onReorder }: { id: string; onBack: () 
         <label>Tell us more<textarea rows={3} minLength={10} maxLength={1000} required value={details}
           placeholder="At least 10 characters" onChange={e => setDetails(e.target.value)}/></label>
         <button className="primary-btn" disabled={busy || details.trim().length < 10}>Send report</button>
-        <p className="muted">{foodWindow ? `Food and delivery problems until ${when(order.complaint_open_until!)}. ` : ''}
+        <p className="muted">{active ? 'Tell us if your order is late or something else is wrong. ' : ''}{foodWindow ? `Food and delivery problems until ${when(order.complaint_open_until!)}. ` : ''}
           {payWindow ? `Payment problems until ${when(order.dispute_open_until!)}.` : ''}</p>
       </form>}
     </div>}

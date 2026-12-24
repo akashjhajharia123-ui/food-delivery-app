@@ -57,6 +57,17 @@ export function Account({ user, onBack, onUser, onOpenOrder }: {
         <button className="primary-btn" disabled={busy || !rules.isValidName(name) || name.trim() === user.name}>Save</button>
       </form>
       <ContactLink onUser={onUser}/>
+      {user.email && <details className="password-box">
+        <summary>Change password</summary>
+        <form className="email-form" onSubmit={e => { e.preventDefault();
+          const f = new FormData(e.currentTarget);
+          run(account.changePassword(String(f.get('current')), String(f.get('next'))), d => { onUser(d.user); (e.target as HTMLFormElement).reset(); },
+            'Password changed. Your other devices were signed out.'); }}>
+          <label>Current password<input name="current" type="password" required autoComplete="current-password"/></label>
+          <label>New password<input name="next" type="password" required minLength={8} maxLength={72} autoComplete="new-password"/></label>
+          <button className="secondary-btn" disabled={busy}>Save new password</button>
+        </form>
+      </details>}
     </div>
 
     <div className="panel-card">

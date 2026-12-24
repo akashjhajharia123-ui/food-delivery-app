@@ -123,6 +123,7 @@ export function Checkout({ onBack, onPlaced }: { onBack: () => void; onPlaced: (
 
       <div className="panel-card">
         <h3><CalendarClock size={18}/> When</h3>
+        {!later && <p className="eta-line">Arrives in about {preview.eta_min[0]}–{preview.eta_min[1]} minutes</p>}
         <div className="chips" role="radiogroup" aria-label="When to deliver">
           <button role="radio" aria-checked={!later} onClick={() => setLater(false)}>As soon as possible</button>
           <button role="radio" aria-checked={later} onClick={() => setLater(true)}>Schedule for later</button>

@@ -51,6 +51,7 @@ export function MealSheet({ dish, art, onClose, onAdd }: {
       <h3>{meal.name}</h3>
       <p className="sheet-meta">{meal.restaurant_name} · {money(meal.price_paise)}</p>
       {meal.description && <p>{meal.description}</p>}
+      {meal.nutrition && <p className="nutrition">About {meal.nutrition.calories} kcal · {meal.nutrition.protein_g} g protein (regular serving)</p>}
       {!!meal.combo_meals?.length && <p><strong>Includes:</strong> {meal.combo_meals.map(m => m.name).join(' + ')}</p>}
       {!meal.in_stock && <p role="status" className="sheet-sold">Sold out right now. Check back later.</p>}
 
