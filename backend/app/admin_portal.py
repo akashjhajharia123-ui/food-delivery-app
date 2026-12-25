@@ -9,7 +9,13 @@ from pymongo.errors import DuplicateKeyError
 from app.core.deps import require_role
 from app.core.responses import EnvelopeRoute
 from app.core.serialization import document
+from app.customer_review import register_customer_routes
+from app.admin_finance import register_finance_routes
+from app.admin_support import register_support_routes
+from app.admin_settings import register_settings_routes
+from app.admin_security import register_audit_routes
 from app.db.mongo import get_db
+from app.partner_review import approval_issues, inspect_partner_documents
 from app.routers import oid, utcnow, new_doc, record_audit
 
 portal = APIRouter(prefix="/admin/portal", dependencies=[Depends(require_role("admin"))], route_class=EnvelopeRoute)
@@ -121,6 +127,69 @@ async def dashboard_metrics(period: Literal["today", "7d", "30d"] = "7d"):
         "live_orders": dict(zip(LIVE_STATUSES, live)),
         "totals": totals,
         "daily": [{"date": date, **values} for date, values in daily.items()],
+    })
+
+
+@portal.get("/partners/{partner_id}")
+async def partner_review_detail(partner_id: str, actor: dict = Depends(require_role("admin"))):
+    """Review a partner's current application and real, all-time activity."""
+    db, target = get_db(), oid(partner_id)
+    account = await db.users.find_one({
+        "_id": target, "role": "partner", "deleted_at": {"$exists": False},
+    }, {"name": 1, "email": 1, "phone": 1, "status": 1, "partner": 1,
+        "block_reason": 1, "created_at": 1, "updated_at": 1})
+    if not account:
+        raise HTTPException(404, "Partner not found.")
+    active_query = {"partner_id": target, "status": {"$in": ["placed", "accepted", "preparing", "ready", "picked_up"]}}
+
+    async def aggregate_rows(collection, pipeline):
+        cursor = await collection.aggregate(pipeline)
+        return await cursor.to_list(None)
+
+    docs, active_count, active, delivered, cancelled, ratings, earnings, pending, mismatch, history = await asyncio.gather(
+        inspect_partner_documents(db, account, actor["_id"]),
+        db.orders.count_documents(active_query),
+        db.orders.find(active_query, {"order_no": 1, "status": 1, "created_at": 1})
+          .sort("created_at", -1).limit(25).to_list(25),
+        db.orders.count_documents({"partner_id": target, "status": "delivered"}),
+        db.orders.count_documents({"partner_id": target, "status": "cancelled"}),
+        aggregate_rows(db.orders, [
+            {"$match": {"partner_id": target, "status": "delivered", "partner_review.hidden": {"$ne": True},
+                        "partner_review.stars": {"$gte": 1, "$lte": 5}}},
+            {"$group": {"_id": None, "average": {"$avg": "$partner_review.stars"}, "count": {"$sum": 1}}},
+        ]),
+        aggregate_rows(db.partner_earnings, [
+            {"$match": {"partner_id": target}},
+            {"$group": {"_id": None, "total": {"$sum": "$total_paise"}, "count": {"$sum": 1}}},
+        ]),
+        db.cash_ledger.count_documents({"partner_id": target, "type": "deposit", "status": "pending"}),
+        db.cash_ledger.count_documents({"partner_id": target, "type": "deposit", "status": "mismatch"}),
+        db.audit_logs.find(
+            {"target.type": "users", "target.id": target,
+             "action": {"$in": ["users.approve", "users.reject", "users.reopen", "users.block", "users.unblock"]}},
+            {"action": 1, "reason": 1, "created_at": 1, "before.status": 1, "after.status": 1},
+        ).sort("created_at", -1).limit(20).to_list(20),
+    )
+    details = account.get("partner", {})
+    issues = approval_issues(account, docs)
+    return document({
+        "account": {key: account[key] for key in ("_id", "name", "email", "phone", "status", "created_at",
+                                                 "updated_at", "block_reason") if key in account},
+        "profile": {key: details[key] for key in ("vehicle", "vehicle_available", "date_of_birth", "online",
+                                                 "rejection_reason", "cash_in_hand_paise") if key in details},
+        "documents": docs, "approval_issues": issues,
+        "can_approve": account["status"] == "pending" and not issues,
+        "active_deliveries": active, "active_count": active_count,
+        "performance": {
+            "delivered": delivered, "cancelled_while_assigned": cancelled,
+            "rating_average": round(ratings[0]["average"], 2) if ratings else None,
+            "rating_count": ratings[0]["count"] if ratings else 0,
+            "recorded_earnings_paise": earnings[0]["total"] if earnings else 0,
+            "earning_records": earnings[0]["count"] if earnings else 0,
+            "cash_in_hand_paise": details.get("cash_in_hand_paise", 0),
+            "pending_deposits": pending, "mismatched_deposits": mismatch,
+        },
+        "action_history": history,
     })
 
 
@@ -244,3 +313,15 @@ async def finance():
 @portal.get("/requests")
 async def requests():
     return document(await get_db().data_requests.find({}).sort("created_at",-1).limit(100).to_list(100))
+
+
+# Customer review routes inherit the portal's existing admin-only dependency.
+register_customer_routes(portal)
+
+register_finance_routes(portal)
+
+register_support_routes(portal)
+
+register_settings_routes(portal)
+
+register_audit_routes(portal)

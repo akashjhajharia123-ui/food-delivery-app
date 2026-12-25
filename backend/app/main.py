@@ -1,4 +1,5 @@
 """Bitezy API entry point: `uvicorn app.main:app`."""
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -12,17 +13,29 @@ from app.otp import otp_router
 from app.admin_portal import portal
 from app.admin_operations import ops
 from app.admin_media import media
+from app.admin_security import admin_boundary
 from app.customer_app import customer_app, tracking
+from app.order_timeout import run_order_timeout_worker
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await mongo.connect()
-    yield
-    await mongo.close()
+    worker = asyncio.create_task(run_order_timeout_worker()) if settings.order_timeout_worker_enabled else None
+    try:
+        yield
+    finally:
+        try:
+            if worker is not None:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+        finally:
+            await mongo.close()
 
 
 app = FastAPI(title="Bitezy API", version="0.1.0", lifespan=lifespan)
+
+app.middleware("http")(admin_boundary)
 
 # Only our own frontend may call the API from a browser, with cookies.
 app.add_middleware(

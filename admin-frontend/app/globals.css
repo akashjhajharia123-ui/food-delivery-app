@@ -36,3 +36,6 @@
 .trend-details tbody th{font-weight:500;background:white;border-bottom:1px solid #edf0ed}
 @media(max-width:950px){.live-status-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.report-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:680px){.live-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.report-card{padding:11px}}
+
+/* Audit snapshots are read-only and wrap long identifiers in narrow dialogs. */
+.audit-json { margin: 0 0 14px; padding: 12px; border: 1px solid #e3e8e4; border-radius: 8px; background: #f6f8f6; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; }

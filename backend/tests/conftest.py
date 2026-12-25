@@ -6,6 +6,8 @@ os.environ["OTP_SECRET"] = secrets.token_hex(32)
 
 os.environ.setdefault("MONGO_URL", os.environ.get("TEST_MONGO_URL", "mongodb://127.0.0.1:27017/?directConnection=true"))
 os.environ["DB_NAME"] = "food_delivery_test"
+# Individual timeout tests use explicit sweeps so the background task cannot race fixture setup.
+os.environ["ORDER_TIMEOUT_WORKER_ENABLED"] = "false"
 os.environ["JWT_SECRET"] = "test-only-secret-not-used-anywhere-else-0123456789"
 os.environ["ADMIN_EMAIL"] = "admin@example.com"
 os.environ["ADMIN_PASSWORD"] = "test-admin-password-123"

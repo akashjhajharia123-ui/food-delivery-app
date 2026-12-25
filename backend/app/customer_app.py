@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pymongo.errors import DuplicateKeyError
 
 from app.admin_operations import atomic, balance_change, order_money
+from app.order_timeout import DEFAULT_TIMEOUT_MIN, valid_timeout_minutes
 from app.core.config import settings
 from app.core.demo import demo_allowed
 from app.core.security import verify_password
@@ -59,8 +60,8 @@ def km_between(a: list, b: list) -> float:
     return 6371 * 2 * math.asin(math.sqrt(h))
 
 
-async def pickup_point() -> dict:
-    config = await get_db().settings.find_one({"_id": "platform"})
+async def pickup_point(session=None) -> dict:
+    config = await get_db().settings.find_one({"_id": "platform"}, session=session)
     if not config or not config.get("default_pickup_address"):
         raise HTTPException(409, "The pickup point is not set up yet.")
     return config
@@ -70,7 +71,7 @@ async def address_doc(payload: AddressInput) -> dict:
     config = await pickup_point()
     point = [payload.longitude, payload.latitude]
     if km_between(point, config["default_pickup_address"]["location"]["coordinates"]) > SERVICE_RADIUS_KM:
-        raise HTTPException(422, f"We deliver within {SERVICE_RADIUS_KM} km of our kitchen in Powai.")
+        raise HTTPException(422, f"We deliver within {SERVICE_RADIUS_KM} km of our pickup location.")
     return {"label": payload.label.strip(), "line": payload.line.strip(), "landmark": payload.landmark.strip(),
             "location": {"type": "Point", "coordinates": point}}
 
@@ -100,6 +101,8 @@ async def delivery_estimate(address_id: str | None = None, user: dict = Customer
     config = await pickup_point()
     fees = config.get("fees", {})
     km = km_between(config["default_pickup_address"]["location"]["coordinates"], address["location"]["coordinates"])
+    if km > SERVICE_RADIUS_KM:
+        raise HTTPException(422, f"This address is outside the {SERVICE_RADIUS_KM} km delivery area of our current pickup location.")
     return {"address_id": str(address["_id"]), "label": address["label"], "line": address["line"], "distance_km": round(km, 1),
             "eta_min": eta_range(km),
             "delivery_fee_paise": max(int(fees.get("min_delivery_paise", 2000)), round(km * int(fees.get("delivery_per_km_paise", 800))))}
@@ -222,7 +225,7 @@ class PlaceOrderInput(CheckoutInput):
     expected_total_paise: int = Field(ge=0)   # what the customer saw; a different server total means prices changed
 
 
-async def build_checkout(user: dict, payload: CheckoutInput, session=None) -> dict:
+async def build_checkout(user: dict, payload: CheckoutInput, session=None, config=None) -> dict:
     """Work out the real bill from the cart and current menu. The browser never sends prices."""
     db = get_db()
     cart = await db.carts.find_one({"user_id": user["_id"]}, session=session)
@@ -231,7 +234,7 @@ async def build_checkout(user: dict, payload: CheckoutInput, session=None) -> di
     address = next((a for a in user.get("addresses", []) if str(a.get("_id")) == payload.address_id), None)
     if not address:
         raise HTTPException(404, "Choose a saved delivery address.")
-    config = await pickup_point()
+    config = config if config is not None else await pickup_point(session=session)
     items, subtotal = [], 0
     for line in cart["items"]:
         dish = await db.menu_items.find_one({"_id": line["menu_item_id"], "deleted": {"$ne": True}}, session=session)
@@ -255,6 +258,8 @@ async def build_checkout(user: dict, payload: CheckoutInput, session=None) -> di
                       "meals": [{"menu_item_id": m["_id"], "name": m["name"], "restaurant_name": m["restaurant_name"]} for m in members]})
     fees = config.get("fees", {})
     km = km_between(config["default_pickup_address"]["location"]["coordinates"], address["location"]["coordinates"])
+    if km > SERVICE_RADIUS_KM:
+        raise HTTPException(422, f"This address is outside the {SERVICE_RADIUS_KM} km delivery area of our current pickup location.")
     delivery = max(int(fees.get("min_delivery_paise", 2000)), round(km * int(fees.get("delivery_per_km_paise", 800))))
     packaging = int(fees.get("packaging_paise", 0)) * len(items)
     platform = int(fees.get("platform_paise", 500))
@@ -295,7 +300,11 @@ async def place_order(payload: PlaceOrderInput, user: dict = Customer,
         if earlier:
             return {"order": document(earlier), "replayed": True, "track_token": None}
         fresh = await db.users.find_one({"_id": user["_id"]}, session=session)
-        data = await build_checkout(fresh, payload, session)
+        config = await pickup_point(session=session)
+        timeout = config.get("order_timeout_min", DEFAULT_TIMEOUT_MIN)
+        if not valid_timeout_minutes(timeout):
+            raise HTTPException(503, "Order acceptance timeout is not configured correctly.")
+        data = await build_checkout(fresh, payload, session, config)
         if data["bill"]["total_paise"] != payload.expected_total_paise:
             raise HTTPException(409, "Prices changed since you opened checkout. Check the new total and place the order again.")
         now = utcnow()
@@ -311,11 +320,12 @@ async def place_order(payload: PlaceOrderInput, user: dict = Customer,
         track_token = secrets.token_urlsafe(24) if payload.recipient else None
         order = new_doc(
             _id=order_id, order_no=order_no, customer_id=user["_id"], partner_id=None, client_key=key,
+            created_at=now, updated_at=now, accept_by=now + timedelta(minutes=timeout),
             tracking_token_hash=hashlib.sha256(track_token.encode()).hexdigest() if track_token else None,
             items=data["items"], bill=data["bill"], tip_paise=data["tip_paise"],
             payment={"method": payload.payment_method, "wallet_used_paise": data["payable_paise"] if wallet else 0,
                      "to_collect_paise": 0 if wallet else data["payable_paise"], "status": "paid" if wallet else "pending"},
-            pickup_address=(await pickup_point())["default_pickup_address"],
+            pickup_address=config["default_pickup_address"],
             address={k: data["address"][k] for k in ("label", "line", "landmark", "location") if k in data["address"]},
             instructions=payload.instructions.strip(), no_cutlery=payload.no_cutlery, status="placed",
             allergy_note=payload.allergy_note.strip(), scheduled_for=scheduled, leave_at_door=payload.leave_at_door,
@@ -403,9 +413,20 @@ async def my_order(order_id: str, user: dict = Customer):
     if order["status"] == "picked_up" and order.get("partner_id"):
         partner = await db.users.find_one({"_id": order["partner_id"]}, {"name": 1, "phone": 1})
         result["partner"] = {"name": (partner or {}).get("name"), "phone": (partner or {}).get("phone")}
-        message = await db.fake_outbox.find_one({"order_id": order["_id"], "channel": "sms"}, sort=[("created_at", -1)])
-        if message and message.get("encrypted"):
-            result["delivery_message"] = reveal_text(message["body"])
+        # Ignore unrelated tracking messages and earlier verification codes.
+        # The active hash must match the simulated message shown to the owner.
+        messages = await db.fake_outbox.find(
+            {"order_id": order["_id"], "channel": "sms", "subject": "Delivery code", "encrypted": True},
+        ).sort([("created_at", -1), ("_id", -1)]).limit(20).to_list(20)
+        current_hash = order.get("delivery_otp_hash")
+        for message in messages:
+            body = reveal_text(message["body"])
+            match = re.search(r"\bis (\d{6})\.", body)
+            if current_hash and match and hmac.compare_digest(
+                hashlib.sha256(match.group(1).encode()).hexdigest(), current_hash
+            ):
+                result["delivery_message"] = body
+                break
     result["complaints"] = document(await db.complaints.find({"order_id": order["_id"], "raised_by": user["_id"]},
                                                              {"ticket_no": 1, "status": 1, "type": 1, "decision": 1, "photo_file_ids": 1}).to_list(20))
     return result
@@ -425,7 +446,7 @@ async def cancel_my_order(order_id: str, payload: CancelInput = CancelInput(), u
         order = await db.orders.find_one({"_id": target, "customer_id": user["_id"]}, session=session)
         if not order:
             raise HTTPException(404, "Order not found.")
-        if order["status"] == "cancelled" and order.get("cancelled_by") == "customer":
+        if order["status"] == "cancelled" and order.get("cancelled_by") in ("customer", "timeout"):
             return {"status": "cancelled", "refund_paise": order.get("refund_paise", 0), "replayed": True}
         if order["status"] != "placed":
             raise HTTPException(409, "The kitchen has already accepted this order, so it can't be cancelled here. Use Help.")
@@ -490,7 +511,7 @@ def finished_at(order: dict, status: str):
 
 @customer_app.post("/complaints", status_code=201)
 async def raise_complaint(payload: ComplaintInput, user: dict = Customer):
-    """Food and delivery problems: within 2 hours of delivery. Payment disputes: within 30 days."""
+    """Food and delivery problems: within the configured window. Payment disputes: within 30 days."""
     db = get_db()
     order = await db.orders.find_one({"_id": oid(payload.order_id), "customer_id": user["_id"]})
     if not order:
@@ -511,8 +532,9 @@ async def raise_complaint(payload: ComplaintInput, user: dict = Customer):
         if order["status"] != "delivered" or not delivered:
             raise HTTPException(409, "You can report a problem after the order is delivered.")
         config = await db.settings.find_one({"_id": "platform"}) or {}
-        if now - delivered.replace(tzinfo=None) > timedelta(hours=int(config.get("complaint_window_hrs", 2))):
-            raise HTTPException(409, "Problems must be reported within 2 hours of delivery. For a payment issue, choose Payment.")
+        window_hours = int(config.get("complaint_window_hrs", 2))
+        if now - delivered.replace(tzinfo=None) > timedelta(hours=window_hours):
+            raise HTTPException(409, f"Problems must be reported within {window_hours} hours of delivery. For a payment issue, choose Payment.")
     if await db.complaints.find_one({"order_id": order["_id"], "raised_by": user["_id"], "status": "open"}):
         raise HTTPException(409, "You already have an open report for this order.")
     complaint = new_doc(ticket_no=f"HELP-{utcnow():%y%m%d}-{secrets.token_hex(3).upper()}", order_id=order["_id"],
