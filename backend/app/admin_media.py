@@ -92,12 +92,16 @@ async def moderate(order_id:str,kind:Literal["food","partner"],action:Literal["h
     db=get_db(); target=oid(order_id); reason=valid_reason(payload.reason); field=kind+"_review"
     async def work(session):
         query={"_id":target,field:{"$exists":True},field+".hidden":True if action=="restore" else {"$ne":True}}
+        order=await db.orders.find_one(query,{"customer_id":1,"order_no":1},session=session)
+        if not order: raise HTTPException(409,"Review not found or already in the requested state.")
         changes={"$set":{field+".hidden":action=="hide"}}
         if action=="hide": changes["$set"][field+".hide_reason"]=reason
         else: changes["$unset"]={field+".hide_reason":""}
         result=await db.orders.update_one(query,changes,session=session)
         if not result.modified_count: raise HTTPException(409,"Review not found or already in the requested state.")
         await audit(db,session,actor,"reviews."+action,"orders",target,{"kind":kind,"hidden":action=="restore"},{"kind":kind,"hidden":action=="hide"},reason)
+        await notice(db,session,order["customer_id"],"Review "+("hidden" if action=="hide" else "restored"),
+                     f"{order['order_no']} {kind} review: {reason}")
         return {"hidden":action=="hide"}
     return await atomic(work)
 

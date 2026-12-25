@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     otp_secret: str = ""
     jwt_expire_minutes: int = 60 * 24 * 7
     cookie_secure: bool = False
+    order_timeout_worker_enabled: bool = True
     admin_email: str = ""
     admin_password: str = ""
     seed_demo_users: bool = True

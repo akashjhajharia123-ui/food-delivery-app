@@ -76,12 +76,15 @@ async def upsert(collection, key: dict, values: dict):
 
 async def seed() -> dict:
     db = get_db()
-    await upsert(db.settings, {"_id": "platform"}, {
+    # Platform settings are managed by admins; reseeding must not reset them.
+    stamp = now()
+    await db.settings.update_one({"_id": "platform"}, {"$setOnInsert": {
+        "created_at": stamp, "updated_at": stamp,
         "default_pickup_address": PICKUP,
         "fees": {"platform_paise": 500, "packaging_paise": 0, "delivery_per_km_paise": 800, "min_delivery_paise": 2000},
         "partner_rates": {"base_paise": 2500, "per_km_paise": 600},
         "partner_cash_limit_paise": 200000, "order_timeout_min": 5, "otp_radius_m": 200, "complaint_window_hrs": 2,
-    })
+    }}, upsert=True)
     cuisines = {name: (await upsert(db.cuisines, {"name": name}, {"hidden": False}))["_id"] for name in CUISINES}
     categories = {name: (await upsert(db.categories, {"name": name}, {"hidden": False, "order": i}))["_id"]
                   for i, name in enumerate(CATEGORIES)}

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import math
 import secrets
 import uuid
@@ -15,6 +16,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Body, Cookie, Depends, File, HTTPException, Path, Query, Request, Response, UploadFile
 from gridfs import AsyncGridFSBucket
 from pymongo import ReturnDocument
+from pymongo.errors import OperationFailure
 
 from app.core.config import settings
 from app.email_auth import register_customer, password_hash, signed_in, email_router
@@ -23,6 +25,7 @@ from app.core.responses import EnvelopeRoute
 from app.core.secure_fields import protect_text, reveal_text
 from app.core.security import create_token, hash_password, verify_password
 from app.core.serialization import document
+from app.admin_security import CATALOG_SAMPLE, USER_SUMMARY, ORDER_SUMMARY, OUTBOX_SUMMARY, redact
 from app.db import mongo
 from app.db.mongo import get_db
 from app.schemas import CartItemInput, CartQtyInput, DecisionInput, DeliveryInput, LoginRequest, RegisterRequest, StatusInput
@@ -57,15 +60,35 @@ async def record_audit(actor: dict, action: str, target_type: str, target_id, be
     ))
 
 
-async def notify(user_id: ObjectId, title: str, body: str, link: str = ""):
-    await get_db().notifications.insert_one(new_doc(user_id=user_id, type="order_status", title=title, body=body, link=link, read=False))
+async def notify(user_id: ObjectId, title: str, body: str, link: str = "", *, session=None):
+    await get_db().notifications.insert_one(new_doc(user_id=user_id, type="order_status", title=title, body=body, link=link, read=False), session=session)
 
 
-async def write_fake_message(channel: str, recipient: str, subject: str, text: str, **extra):
+async def write_fake_message(channel: str, recipient: str, subject: str, text: str, *, session=None, **extra):
     # Fake messages are encrypted at rest. The demo inbox decrypts only for the intended recipient.
     await get_db().fake_outbox.insert_one(new_doc(
         channel=channel, to=recipient, subject=subject, body=protect_text(text), encrypted=True, **extra,
-    ))
+    ), session=session)
+
+
+def new_delivery_code(previous_hash=None):
+    """Use the existing six-digit delivery code and hash format; never reuse the current code."""
+    while True:
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        digest = hashlib.sha256(code.encode()).hexdigest()
+        if digest != previous_hash:
+            return code, digest
+
+
+async def queue_delivery_code(order, customer_user, code, *, session):
+    recipient = (order.get("recipient") or {}).get("phone") or (customer_user or {}).get("phone") or (customer_user or {}).get("email")
+    if not recipient:
+        raise HTTPException(409, "The customer has no phone or email for the delivery code")
+    await write_fake_message(
+        "sms", recipient, "Delivery code",
+        f"Your delivery code for order {order['order_no']} is {code}. Share it with the rider only when you get your food.",
+        order_id=order["_id"], session=session,
+    )
 
 
 def haversine_m(a: list[float], b: list[float]) -> float:
@@ -133,7 +156,15 @@ async def login(payload: LoginRequest, request: Request, response: Response):
 @router.post("/auth/logout")
 async def logout(response: Response, user: dict = Depends(current_user)):
     if user["role"] == "admin":
-        await record_audit(user, "auth.logout", "user", user["_id"])
+        from app.admin_operations import atomic, audit
+        db = get_db()
+        async def work(session):
+            revision = user["token_version"] if "token_version" in user else {"$exists": False}
+            result = await db.users.update_one({"_id": user["_id"], "token_version": revision},
+                {"$inc": {"token_version": 1}, "$set": {"updated_at": utcnow()}}, session=session)
+            if result.modified_count:
+                await audit(db, session, user, "auth.logout", "user", user["_id"], None, None, "Admin signed out")
+        await atomic(work)
     response.delete_cookie("access_token", path="/")
     return {"ok": True}
 
@@ -533,49 +564,70 @@ async def partner_accept(order_id: str, user: dict = Depends(require_role("partn
 
 @partner.post("/orders/{order_id}/picked-up")
 async def partner_pickup(order_id: str, user: dict = Depends(require_role("partner"))):
-    """Pick up a ready order: create the delivery code and send it, then the order is on its way.
+    """Commit pickup, verification state and the simulated code message together."""
+    from app.admin_operations import atomic
+    db, target = get_db(), oid(order_id)
 
-    The code goes to whoever receives the food: the gift recipient if there is one, otherwise the
-    customer's mobile (or email for email-only accounts). The status, the code's hash and the
-    attempt counter are saved in one update, so an order is never "picked up" without a code."""
-    db = get_db()
-    order = await db.orders.find_one({"_id": oid(order_id), "partner_id": user["_id"], "status": "ready"})
-    if not order: raise HTTPException(409, "Order is not ready for pickup")
-    customer_user = await db.users.find_one({"_id": order["customer_id"]}, {"phone": 1, "email": 1})
-    to = (order.get("recipient") or {}).get("phone") or (customer_user or {}).get("phone") or (customer_user or {}).get("email")
-    if not to: raise HTTPException(409, "The customer has no phone or email for the delivery code")
-    otp = f"{secrets.randbelow(1000000):06d}"
-    now = utcnow()
-    updated = await db.orders.update_one(
-        {"_id": order["_id"], "partner_id": user["_id"], "status": "ready"},
-        {"$set": {"status": "picked_up", "delivery_otp_hash": hashlib.sha256(otp.encode()).hexdigest(),
-                  "otp_attempts": 0, "otp_locked": False, "updated_at": now},
-         "$push": {"status_history": {"status": "picked_up", "at": now, "by_user_id": user["_id"], "by_role": "partner"}}})
-    if not updated.modified_count: raise HTTPException(409, "Order status changed")
-    await write_fake_message("sms", to, "Delivery code",
-                             f"Your delivery code for order {order['order_no']} is {otp}. Share it with the rider only when you get your food.",
-                             order_id=order["_id"])
-    await notify(order["customer_id"], "Your order is on the way", f"Order {order['order_no']} is picked up. The delivery code is on the order page.")
-    return {"status": "picked_up"}
+    async def work(session):
+        query = {"_id": target, "partner_id": user["_id"], "status": "ready"}
+        order = await db.orders.find_one(query, session=session)
+        if not order:
+            raise HTTPException(409, "Order is not ready for pickup")
+        customer_user = await db.users.find_one(
+            {"_id": order["customer_id"]}, {"phone": 1, "email": 1}, session=session)
+        otp, digest = new_delivery_code(order.get("delivery_otp_hash"))
+        now = utcnow()
+        updated = await db.orders.update_one(
+            query, {"$set": {"status": "picked_up", "delivery_otp_hash": digest,
+                             "otp_attempts": 0, "otp_locked": False, "updated_at": now},
+                    "$push": {"status_history": {"status": "picked_up", "at": now,
+                                                  "by_user_id": user["_id"], "by_role": "partner"}}},
+            session=session,
+        )
+        if not updated.modified_count:
+            raise HTTPException(409, "Order status changed")
+        await queue_delivery_code(order, customer_user, otp, session=session)
+        await notify(order["customer_id"], "Your order is on the way",
+                     f"Order {order['order_no']} is picked up. The delivery code is on the order page.", session=session)
+        return {"status": "picked_up"}
 
+    return await atomic(work)
 
 @partner.post("/orders/{order_id}/deliver")
 async def partner_deliver(order_id: str, payload: DeliveryInput, user: dict = Depends(require_role("partner"))):
     db = get_db(); order = await db.orders.find_one({"_id": oid(order_id), "partner_id": user["_id"], "status": "picked_up"})
     if not order: raise HTTPException(409, "This order is not assigned to you")
-    attempts = order.get("otp_attempts", 0)
-    valid = secrets.compare_digest(hashlib.sha256(payload.otp.encode()).hexdigest(), order["delivery_otp_hash"])
+    current_hash = order.get("delivery_otp_hash")
+    if not current_hash or order.get("otp_locked") or order.get("otp_attempts", 0) >= 5:
+        raise HTTPException(409, "Delivery verification is paused. Ask the admin for a fresh code.")
+    # Use the specific code generation read at the start of this request. A
+    # reissue invalidates both stale success and stale failed-attempt writes.
+    verification_query = {"_id": order["_id"], "partner_id": user["_id"], "status": "picked_up",
+                          "delivery_otp_hash": current_hash, "otp_attempts": {"$lt": 5},
+                          "otp_locked": {"$ne": True}}
+    valid = secrets.compare_digest(hashlib.sha256(payload.otp.encode()).hexdigest(), current_hash)
     if not valid:
-        failed = await db.orders.find_one_and_update(
-            {"_id": order["_id"], "status": "picked_up", "otp_attempts": {"$lt": 5}},
-            [{"$set": {"otp_attempts": {"$add": ["$otp_attempts", 1]}}},
-             {"$set": {"otp_locked": {"$gte": ["$otp_attempts", 5]}}}], return_document=ReturnDocument.AFTER)
-        if failed and failed["otp_locked"]:
-            admin_user = await db.users.find_one({"role": "admin"}, {"_id": 1})
-            if admin_user:
-                await db.notifications.insert_one(new_doc(user_id=admin_user["_id"], type="otp_failed",
-                    order_id=order["_id"], title="Delivery verification paused", body="Five incorrect codes entered.",
-                    read=False, alert_status="open"))
+        from app.admin_operations import atomic
+
+        async def fail_attempt(session):
+            failed = await db.orders.find_one_and_update(
+                verification_query,
+                [{"$set": {"otp_attempts": {"$add": ["$otp_attempts", 1]}, "updated_at": utcnow()}},
+                 {"$set": {"otp_locked": {"$gte": ["$otp_attempts", 5]}}}],
+                return_document=ReturnDocument.AFTER, session=session,
+            )
+            if not failed:
+                raise HTTPException(409, "Delivery verification changed. Refresh the order and use the current code.")
+            if failed["otp_locked"]:
+                admin_user = await db.users.find_one({"role": "admin", "status": "active"}, {"_id": 1}, session=session)
+                if admin_user:
+                    await db.notifications.insert_one(new_doc(user_id=admin_user["_id"], type="otp_failed",
+                        order_id=order["_id"], title="Delivery verification paused",
+                        body=f"Five incorrect codes entered for order {order['order_no']}.",
+                        read=False, alert_status="open"), session=session)
+
+        # Commit the attempt before returning an incorrect-code error.
+        await atomic(fail_attempt)
         raise HTTPException(400, "Delivery code is incorrect")
     target = order.get("address", {}).get("location", {}).get("coordinates")
     if target:
@@ -587,10 +639,18 @@ async def partner_deliver(order_id: str, payload: DeliveryInput, user: dict = De
     if payload.photo_base64:
         raw = base64.b64decode(payload.photo_base64, validate=True)
         if len(raw) > 5 * 1024 * 1024: raise HTTPException(413, "Photo must be 5 MB or smaller")
-        photo_id = await AsyncGridFSBucket(db).upload_from_stream(f"drop-{secrets.token_hex(12)}.jpg", raw, metadata={"kind": "drop_photo", "owner_id": user["_id"], "private": False})
+        photo_id = await AsyncGridFSBucket(db).upload_from_stream(f"drop-{secrets.token_hex(12)}.jpg", raw, metadata={"kind": "drop_photo", "owner_id": user["_id"], "private": True})
     now = utcnow()
-    updated = await db.orders.update_one({"_id": order["_id"], "partner_id": user["_id"], "status": "picked_up", "otp_attempts": {"$lt": 5}}, {"$set": {"status": "delivered", "drop_photo_file_id": photo_id, "drop_location": {"type": "Point", "coordinates": [payload.longitude, payload.latitude]}, "updated_at": now}, "$push": {"status_history": {"status": "delivered", "at": now, "by_user_id": user["_id"], "by_role": "partner"}}})
-    if not updated.modified_count: raise HTTPException(409, "Order changed while completing delivery")
+    updated = await db.orders.update_one(verification_query, {"$set": {"status": "delivered", "drop_photo_file_id": photo_id, "drop_location": {"type": "Point", "coordinates": [payload.longitude, payload.latitude]}, "updated_at": now}, "$push": {"status_history": {"status": "delivered", "at": now, "by_user_id": user["_id"], "by_role": "partner"}}})
+    if not updated.modified_count:
+        # This request lost a race or used a replaced code. Discard only the
+        # proof uploaded by this failed request, never another delivery's file.
+        if photo_id is not None:
+            try:
+                await AsyncGridFSBucket(db).delete(photo_id)
+            except Exception:
+                logging.getLogger(__name__).exception("Unable to clean up unlinked delivery proof %s", photo_id)
+        raise HTTPException(409, "Order or delivery code changed. Refresh and use the current code.")
     if order["payment"]["to_collect_paise"]:
         balance = user.get("partner", {}).get("cash_in_hand_paise", 0) + order["payment"]["to_collect_paise"]
         async with mongo.client.start_session() as session:
@@ -617,29 +677,37 @@ async def partner_cash(user: dict = Depends(require_role("partner"))):
 
 @partner.post("/cash/deposit")
 async def partner_cash_deposit(payload: dict = Body(...), user: dict = Depends(require_role("partner"))):
-    amount = int(payload.get("amount_paise", 0))
-    current = int(user.get("partner", {}).get("cash_in_hand_paise", 0))
-    if amount < 1 or amount > current: raise HTTPException(422, "Deposit must be within the cash balance")
-    await get_db().cash_ledger.insert_one(new_doc(partner_id=user["_id"], type="deposit", amount_paise=amount, deposit_ref=str(payload.get("reference", ""))[:100], confirmed_by=None, mismatch=False, balance_after_paise=current-amount, status="pending"))
-    await get_db().users.update_one({"_id": user["_id"], "partner.cash_in_hand_paise": {"$gte": amount}}, {"$inc": {"partner.cash_in_hand_paise": -amount}})
-    return {"status": "pending_confirmation"}
+    from app.admin_finance import submit_legacy_deposit
+    return await submit_legacy_deposit(payload, user)
 
 
 async def admin_upsert(collection: str, payload: dict, user: dict, object_id: str | None = None):
-    db = get_db(); now = utcnow(); values = dict(payload)
-    values.pop("_id", None); values.pop("created_at", None); values["updated_at"] = now
-    if object_id:
-        oid_value = oid(object_id)
-        before = await db[collection].find_one({"_id": oid_value})
-        if not before: raise HTTPException(404, f"{collection[:-1]} not found")
-        await db[collection].update_one({"_id": oid_value}, {"$set": values})
-        await record_audit(user, f"{collection}.update", collection, oid_value, before=document(before), after=document(values))
-        return document(await db[collection].find_one({"_id": oid_value}))
-    values["created_at"] = now
-    result = await db[collection].insert_one(values)
-    await record_audit(user, f"{collection}.create", collection, result.inserted_id, after=document(values))
-    values["_id"] = result.inserted_id
-    return document(values)
+    from app.admin_security import validate_catalog_write
+    validate_catalog_write(payload)
+    from app.admin_operations import atomic, audit
+    db = get_db(); values = dict(payload)
+    values.pop("_id", None); values.pop("created_at", None); values.pop("updated_at", None)
+    async def work(session):
+        now = utcnow()
+        if object_id:
+            key = oid(object_id)
+            before = await db[collection].find_one({"_id": key}, session=session)
+            if not before: raise HTTPException(404, f"{collection[:-1]} not found")
+            if collection == "menu_items" and before.get("deleted"):
+                raise HTTPException(409, "Archived meals cannot be edited.")
+            await db[collection].update_one({"_id": key}, {"$set": {**values, "updated_at": now}}, session=session)
+        else:
+            before = None
+            key = (await db[collection].insert_one(new_doc(**values), session=session)).inserted_id
+        await audit(db, session, user, f"{collection}.{'update' if object_id else 'create'}", collection, key,
+                    redact(before), redact(values), "Catalogue update")
+        return document(await db[collection].find_one({"_id": key}, session=session))
+    try:
+        return await atomic(work)
+    except OperationFailure as exc:
+        if exc.code == 121:
+            raise HTTPException(422, "Catalogue fields do not match the existing schema.")
+        raise
 
 
 @admin.get("/db/explorer")
@@ -647,7 +715,8 @@ async def db_explorer():
     db = get_db(); result = []
     for name in await db.list_collection_names():
         coll = db[name]
-        result.append({"name": name, "count": await coll.count_documents({}), "indexes": document(await coll.index_information()), "sample": document(await coll.find_one({}))})
+        sample = await coll.find_one({}, CATALOG_SAMPLE[name]) if name in CATALOG_SAMPLE else None
+        result.append({"name": name, "count": await coll.count_documents({}), "indexes": document(await coll.index_information()), "sample": document(sample)})
     return {"database": settings.db_name, "collections": result}
 
 
@@ -659,21 +728,27 @@ async def admin_menu_items(restaurant_name: str | None = None):
 
 @admin.post("/menu-items", status_code=201)
 async def create_menu_item(payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
+    from app.admin_security import validate_catalog_write
+    validate_catalog_write(payload)
     values = dict(payload)
     values["restaurant_name"] = str(values.get("restaurant_name") or "").strip()
     if "item_ids" in values:
         values["item_ids"] = [oid(str(value)) for value in values["item_ids"]]
-    values["category_ids"] = [oid(value) for value in values.get("category_ids", [])]
+    values["category_ids"] = [oid(str(value)) for value in values.get("category_ids", [])]
+    if "cuisine_id" in values and values["cuisine_id"] is not None: values["cuisine_id"] = oid(str(values["cuisine_id"]))
     if values.get("price_paise", 0) < 1: raise HTTPException(422, "Price must be positive paise")
     return await admin_upsert("menu_items", values, user)
 
 
 @admin.patch("/menu-items/{item_id}")
 async def update_menu_item(item_id: str, payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
+    from app.admin_security import validate_catalog_write
+    validate_catalog_write(payload)
     if "item_ids" in payload:
         payload["item_ids"] = [oid(str(value)) for value in payload["item_ids"]]
     if "category_ids" in payload:
-        payload["category_ids"] = [oid(value) for value in payload["category_ids"]]
+        payload["category_ids"] = [oid(str(value)) for value in payload["category_ids"]]
+    if "cuisine_id" in payload and payload["cuisine_id"] is not None: payload["cuisine_id"] = oid(str(payload["cuisine_id"]))
     return await admin_upsert("menu_items", payload, user, item_id)
 
 
@@ -687,6 +762,8 @@ async def soft_delete_menu_item(item_id: str, user: dict = Depends(require_role(
 
 @admin.post("/catalog/{collection}", status_code=201)
 async def create_catalog(collection: str, payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
+    from app.admin_security import validate_catalog_write
+    validate_catalog_write(payload)
     if collection == "combos":
         members = [oid(value) for value in payload.get("item_ids", [])]
         dishes = await get_db().menu_items.find({"_id": {"$in": members}, "item_type": {"$ne":"combo"}, "deleted":{"$ne":True}}).to_list(None)
@@ -703,7 +780,26 @@ async def create_catalog(collection: str, payload: dict = Body(...), user: dict 
 @admin.get("/orders")
 async def admin_orders(status: str | None = None):
     query = {"status": status} if status else {}
-    return document(await get_db().orders.find(query).sort("created_at", -1).limit(200).to_list(200))
+    db = get_db()
+    orders = await db.orders.find(query, ORDER_SUMMARY).sort("created_at", -1).limit(200).to_list(200)
+    # One batched lookup for the names on this page. This is an admin-only
+    # response projection; no new fields are stored on order documents.
+    partner_ids = {order["partner_id"] for order in orders
+                   if isinstance(order.get("partner_id"), ObjectId)}
+    names = {}
+    if partner_ids:
+        partners = await db.users.find(
+            {"_id": {"$in": list(partner_ids)}, "role": "partner"},
+            {"name": 1},
+        ).to_list(None)
+        names = {person["_id"]: person.get("name") for person in partners}
+    for order in orders:
+        partner_id = order.get("partner_id")
+        order["assigned_partner"] = (
+            {"id": partner_id, "name": names.get(partner_id)}
+            if partner_id is not None else None
+        )
+    return document(redact(orders))
 
 
 @admin.post("/orders/{order_id}/{action}")
@@ -711,26 +807,38 @@ async def admin_order_action(order_id: str, action: str, payload: StatusInput = 
     if action == "cancel":
         from app.admin_operations import cancel_order
         return await cancel_order(order_id, payload.reason, user)
-    db = get_db(); oid_value = oid(order_id); order = await db.orders.find_one({"_id": oid_value})
-    allowed = {"accept": ("placed", "accepted"), "preparing": ("accepted", "preparing"), "ready": ("preparing", "ready"), "cancel": ("placed", "cancelled")}
+    from app.admin_operations import atomic, audit
+    db = get_db(); oid_value = oid(order_id)
+    allowed = {"accept": ("placed", "accepted"), "preparing": ("accepted", "preparing"), "ready": ("preparing", "ready")}
     if action not in allowed: raise HTTPException(404, "Unknown order action")
     old, new = allowed[action]
-    if not order or order["status"] != old: raise HTTPException(409, "Order cannot make that status move")
-    now = utcnow(); update = {"status": new, "updated_at": now}
-    if action == "accept": update["prep_time_min"] = payload.prep_time_min
-    if action == "cancel": update.update({"cancelled_by": "admin", "cancel_reason": payload.reason or "Cancelled by admin"})
-    result = await db.orders.update_one({"_id": oid_value, "status": old}, {"$set": update, "$push": {"status_history": {"status": new, "at": now, "by_user_id": user["_id"], "by_role": "admin"}}})
-    if not result.modified_count: raise HTTPException(409, "Order was updated by another request")
-    await record_audit(user, f"orders.{action}", "orders", oid_value, before={"status": old}, after={"status": new})
-    await notify(order["customer_id"], f"Order {new}", f"Your order is now {new}.")
-    return {"status": new}
+    async def work(session):
+        order = await db.orders.find_one({"_id": oid_value}, session=session)
+        if not order or order["status"] != old: raise HTTPException(409, "Order cannot make that status move")
+        now = utcnow(); update = {"status": new, "updated_at": now}
+        query = {"_id": oid_value, "status": old}
+        if action == "accept":
+            update["prep_time_min"] = payload.prep_time_min
+            query["$or"] = [{"accept_by": {"$exists": False}}, {"accept_by": {"$gt": now}}]
+        result = await db.orders.update_one(query, {"$set": update, "$push": {"status_history": {
+            "status": new, "at": now, "by_user_id": user["_id"], "by_role": "admin"}}}, session=session)
+        if not result.modified_count:
+            raise HTTPException(409, "Order changed or its acceptance deadline passed. Refresh the order.")
+        after = {"status": new}
+        if action == "accept":
+            after["prep_time_min"] = payload.prep_time_min
+        await audit(db, session, user, f"orders.{action}", "orders", oid_value,
+                    {"status": old}, after, f"Order marked {new}")
+        await notify(order["customer_id"], f"Order {new}", f"Your order is now {new}.", session=session)
+        return {"status": new}
+    return await atomic(work)
 
 
 @admin.get("/users")
 async def admin_users(role: str | None = None):
     query = {"role": role} if role else {}
-    docs = await get_db().users.find(query, {"password_hash": 0}).limit(500).to_list(500)
-    return document(docs)
+    docs = await get_db().users.find(query, USER_SUMMARY).limit(500).to_list(500)
+    return document(redact(docs))
 
 
 @admin.post("/users/{user_id}/{action}")
@@ -754,29 +862,33 @@ async def admin_cash():
 
 @admin.post("/cash/{entry_id}/mismatch")
 async def flag_deposit(entry_id: str, payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
-    reason = str(payload.get("reason", "")).strip()
-    if not reason:
-        raise HTTPException(422, "Enter a mismatch reason")
-    db = get_db()
-    entry_id = oid(entry_id)
-    async with mongo.client.start_session() as session:
-        async with await session.start_transaction():
-            result = await db.cash_ledger.update_one(
-                {"_id": entry_id, "type": "deposit", "status": "pending"},
-                {"$set": {"status": "mismatch", "mismatch_reason": reason, "updated_at": utcnow()}}, session=session)
-            if not result.modified_count:
-                raise HTTPException(409, "Deposit is no longer pending")
-            await db.notifications.insert_one(new_doc(user_id=user["_id"], cash_entry_id=entry_id, type="cash_mismatch",
-                title="Deposit needs correction", body=reason, read=False, alert_status="open"), session=session)
-    return {"status": "mismatch"}
+    from app.admin_operations import ReasonInput
+    from app.admin_finance import deposit_decision
+    try:
+        request = ReasonInput.model_validate(payload)
+    except ValueError:
+        raise HTTPException(422, "A mismatch reason is required.")
+    return await deposit_decision(entry_id, "mismatch", request, user)
 
 
 @admin.post("/cash/{entry_id}/confirm")
-async def confirm_deposit(entry_id: str, user: dict = Depends(require_role("admin"))):
-    db = get_db(); entry = await db.cash_ledger.find_one_and_update({"_id": oid(entry_id), "type": "deposit", "status": "pending"}, {"$set": {"status": "confirmed", "confirmed_by": user["_id"], "updated_at": utcnow()}}, return_document=ReturnDocument.AFTER)
-    if not entry: raise HTTPException(404, "Pending deposit not found")
-    await record_audit(user, "cash.deposit.confirm", "cash_ledger", entry["_id"])
-    return {"status": "confirmed"}
+async def confirm_deposit(entry_id: str, payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
+    from app.admin_finance import DepositConfirmation, deposit_decision
+    try:
+        request = DepositConfirmation.model_validate(payload)
+    except ValueError:
+        raise HTTPException(422, "Verified amount, reviewed reference and reason are required.")
+    return await deposit_decision(entry_id, "confirm", request, user)
+
+
+@admin.post("/cash/{entry_id}/correct")
+async def correct_deposit(entry_id: str, payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
+    from app.admin_finance import DepositCorrection, deposit_decision
+    try:
+        request = DepositCorrection.model_validate(payload)
+    except ValueError:
+        raise HTTPException(422, "Reviewed reference, corrected reference and reason are required.")
+    return await deposit_decision(entry_id, "correct", request, user)
 
 
 @router.post("/partner/cash/deposit")
@@ -799,31 +911,10 @@ async def decide_complaint(complaint_id: str, payload: DecisionInput, user: dict
         except ValueError:
             raise HTTPException(422, "A positive amount and refund reason are required.")
         return await refund_complaint(complaint_id, request, user)
-    db = get_db(); cid = oid(complaint_id); complaint = await db.complaints.find_one({"_id": cid, "status": "open"})
-    if not complaint: raise HTTPException(404, "Open complaint not found")
-    action = payload.action; now = utcnow()
-    if action == "refund":
-        amount = payload.refund_paise
-        if amount <= 0: raise HTTPException(422, "Enter a refund amount in paise")
-        userdoc = await db.users.find_one({"_id": complaint["raised_by"]})
-        if not userdoc: raise HTTPException(404, "Customer no longer exists")
-        before = userdoc.get("wallet_balance_paise", 0); after = before + amount
-        async with mongo.client.start_session() as session:
-            async with await session.start_transaction():
-                credited = await db.users.update_one({"_id": userdoc["_id"], "wallet_balance_paise": before}, {"$set": {"wallet_balance_paise": after, "updated_at": now}}, session=session)
-                if not credited.modified_count:
-                    raise HTTPException(409, "Wallet balance changed. Retry the decision.")
-                await db.wallet_transactions.insert_one(new_doc(user_id=userdoc["_id"], type="credit", amount_paise=amount, reason="refund", order_id=complaint["order_id"], by_admin_id=user["_id"], balance_after_paise=after, idempotency_key=f"complaint:{cid}"), session=session)
-                decision = await db.complaints.update_one({"_id": cid, "status": "open"}, {"$set": {"status": "solved", "decision": {"action": action, "refund_paise": amount, "by": user["_id"], "at": now, "note": payload.note}, "updated_at": now}}, session=session)
-                if not decision.matched_count:
-                    raise HTTPException(409, "Complaint already decided")
-    else:
-        decision = await db.complaints.update_one({"_id": cid, "status": "open"}, {"$set": {"status": "solved" if action == "replacement" else "rejected", "decision": {"action": action, "refund_paise": 0, "by": user["_id"], "at": now, "note": payload.note}, "updated_at": now}})
-        if not decision.matched_count:
-            raise HTTPException(409, "Complaint already decided")
-    await record_audit(user, f"complaints.{action}", "complaints", cid, after={"refund_paise": payload.refund_paise, "note": payload.note})
-    return {"status": "rejected" if action == "reject" else "solved"}
-
+    from app.admin_support import decide_nonfinancial
+    if payload.refund_paise != 0:
+        raise HTTPException(422, "Non-financial decisions cannot include a refund amount.")
+    return await decide_nonfinancial(complaint_id, payload.action, payload.note, user)
 
 @customer.post("/reviews", status_code=201)
 async def create_review(payload: dict = Body(...), user: dict = Depends(require_role("customer"))):
@@ -847,18 +938,15 @@ async def create_review(payload: dict = Body(...), user: dict = Depends(require_
 
 @admin.post("/orders/{order_id}/reviews/{kind}/hide")
 async def hide_order_review(order_id: str, kind: str, payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
-    reason = str(payload.get("reason", "")).strip()
-    if kind not in ("food", "partner") or not reason:
-        raise HTTPException(422, "Select a review and enter a reason")
-    field = kind + "_review"
-    target = oid(order_id)
-    result = await get_db().orders.update_one({"_id": target, field: {"$exists": True}},
-        {"$set": {field + ".hidden": True, field + ".hide_reason": reason}})
-    if not result.matched_count:
-        raise HTTPException(404, "Review not found")
-    await record_audit(user, "reviews.hide", "orders", target, after={"kind": kind, "reason": reason})
-    return {"hidden": True}
-
+    from app.admin_media import moderate
+    from app.admin_operations import ReasonInput
+    if kind not in ("food", "partner"):
+        raise HTTPException(422, "Select a valid review kind.")
+    try:
+        reason = ReasonInput.model_validate(payload)
+    except ValueError:
+        raise HTTPException(422, "A moderation reason is required.")
+    return await moderate(order_id, kind, "hide", reason, user)
 
 @customer.get("/fake-inbox")
 async def customer_fake_inbox(user: dict = Depends(require_role("customer"))):
@@ -873,18 +961,13 @@ async def customer_fake_inbox(user: dict = Depends(require_role("customer"))):
 @admin.get("/settings")
 async def read_settings():
     result = await get_db().settings.find_one({"_id": "platform"})
-    return document(result or {"_id": "platform"})
+    return document(redact(result or {"_id": "platform"}))
 
 
 @admin.patch("/settings")
 async def update_settings(payload: dict = Body(...), user: dict = Depends(require_role("admin"))):
-    allowed = {"default_pickup_address", "fees", "partner_rates", "partner_cash_limit_paise", "order_timeout_min", "otp_radius_m", "complaint_window_hrs", "gst_pct"}
-    values = {k: v for k, v in payload.items() if k in allowed}
-    if not values: raise HTTPException(422, "No supported settings supplied")
-    before = await get_db().settings.find_one({"_id": "platform"})
-    await get_db().settings.update_one({"_id": "platform"}, {"$set": {**values, "updated_at": utcnow(), "updated_by": user["_id"]}}, upsert=True)
-    await record_audit(user, "settings.update", "settings", "platform", before=document(before), after=document(values))
-    return document(await get_db().settings.find_one({"_id": "platform"}))
+    from app.admin_settings import update_platform_settings
+    return await update_platform_settings(payload, user)
 
 
 @admin.get("/alerts")
@@ -894,14 +977,14 @@ async def admin_alerts():
 
 @admin.get("/audit-logs")
 async def admin_audit_logs():
-    return document(await get_db().audit_logs.find({}).sort("created_at", -1).limit(500).to_list(500))
+    return document(redact(await get_db().audit_logs.find({}).sort("created_at", -1).limit(500).to_list(500)))
 
 
 @admin.get("/fake-outbox")
 async def admin_outbox():
-    messages = await get_db().fake_outbox.find({}).sort("created_at", -1).limit(300).to_list(300)
+    messages = await get_db().fake_outbox.find({}, OUTBOX_SUMMARY).sort("created_at", -1).limit(300).to_list(300)
     for message in messages:
-        if message.get("encrypted"): message["body"] = "Encrypted message; intended recipient can view it in their demo inbox."
+        message["body"] = "Encrypted message; intended recipient can view it in their demo inbox." if message.get("encrypted") else "Message content hidden from administrators."
     return document(messages)
 
 
@@ -910,16 +993,14 @@ async def upload_file(file: UploadFile = File(...), user: dict = Depends(require
     content_type = file.content_type or ""
     if content_type not in {"image/jpeg", "image/png", "application/pdf"}: raise HTTPException(415, "Only JPG, PNG, or PDF files are accepted")
     data = await file.read(5 * 1024 * 1024 + 1)
-    if len(data) > 5 * 1024 * 1024: raise HTTPException(413, "File must be 5 MB or smaller")
+    if not data or len(data) > 5 * 1024 * 1024: raise HTTPException(413, "File must be between 1 byte and 5 MB")
+    from app.admin_media import identify
+    mime, _ = identify(data)
+    if mime != content_type: raise HTTPException(415, "File content does not match its declared type")
     bucket = AsyncGridFSBucket(get_db())
     file_id = await bucket.upload_from_stream(f"{secrets.token_hex(16)}", data, metadata={"kind": "admin_upload", "owner_id": user["_id"], "private": content_type == "application/pdf"})
     await record_audit(user, "files.upload", "files", file_id)
     return {"file_id": str(file_id), "content_type": content_type, "length": len(data)}
-
-
-@admin.post("/cash/{entry_id}/confirm")
-async def confirm_partner_deposit(entry_id: str, user: dict = Depends(require_role("admin"))):
-    return await confirm_deposit(entry_id, user)
 
 
 router.include_router(email_router)
